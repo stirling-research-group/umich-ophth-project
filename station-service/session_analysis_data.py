@@ -695,10 +695,39 @@ def metric_time_series(session_dir: Path, metric: str) -> dict[str, Any]:
     return response
 
 
-def saved_video_frame(session_dir: Path, view: str, frame: int) -> bytes:
+def _nearest_recorded_frame(
+    session_dir: Path, view: str, seconds: float, frame_count: float | None,
+) -> int:
+    times = _read_recorded_times(session_dir, view)
+    if not times:
+        # Older sessions may only retain the session times in their posture CSV.
+        metrics_path = session_dir / "analysis" / view / "posture_metrics.csv"
+        if metrics_path.is_file():
+            for row in _read_rows(metrics_path):
+                position = _metric_times(row, {})
+                if position is not None:
+                    frame, timestamp = position
+                    times[frame] = timestamp
+
+    candidates = (frame for frame in times if frame_count is None or frame < frame_count)
+    nearest = min(
+        candidates,
+        key=lambda frame: (abs(times[frame] - seconds), times[frame], frame),
+        default=None,
+    )
+    if nearest is None:
+        raise AnalysisDataError(409, f"No session timestamps are available to synchronize the {view} recording.")
+    return nearest
+
+
+def saved_video_frame(
+    session_dir: Path, view: str, frame: int | None = None, *, time_seconds: float | None = None,
+) -> bytes:
     if view not in VIEWS:
         raise AnalysisDataError(400, "View must be 'side' or 'rear'.")
-    if isinstance(frame, bool) or frame < 0:
+    if (frame is None) == (time_seconds is None):
+        raise AnalysisDataError(422, "Specify exactly one of frame or time_seconds.")
+    if frame is not None and (isinstance(frame, bool) or frame < 0):
         raise AnalysisDataError(400, "Frame must be a non-negative integer.")
 
     resolved_session = session_dir.resolve()
@@ -718,6 +747,8 @@ def saved_video_frame(session_dir: Path, view: str, frame: int) -> bytes:
         if not capture.isOpened():
             raise AnalysisDataError(404, f"The {view} raw video could not be opened.")
         frame_count = _number(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        if time_seconds is not None:
+            frame = _nearest_recorded_frame(session_dir, view, time_seconds, frame_count)
         if frame_count is not None and frame >= frame_count:
             raise AnalysisDataError(404, "The requested frame does not exist.")
         try:

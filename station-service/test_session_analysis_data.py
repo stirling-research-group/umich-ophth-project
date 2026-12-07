@@ -60,12 +60,12 @@ class SessionAnalysisDataTests(unittest.TestCase):
             writer.writerow(("frame_index", "seconds_from_session_start"))
             writer.writerows(values)
 
-    def write_video(self, view: str, frame_count: int = 3) -> Path:
+    def write_video(self, view: str, frame_count: int = 3, fps: float = 10.0) -> Path:
         path = self.session_dir / "raw" / f"{view}.mp4"
         writer = cv2.VideoWriter(
             str(path),
             cv2.VideoWriter_fourcc(*"mp4v"),
-            10.0,
+            fps,
             (64, 48),
         )
         self.assertTrue(writer.isOpened(), "OpenCV mp4v VideoWriter is unavailable.")
@@ -439,6 +439,54 @@ class SessionAnalysisDataTests(unittest.TestCase):
                 params={"view": "side", "frame": 3},
             )
         self.assertEqual(response.status_code, 404)
+
+    def test_other_view_uses_nearest_session_time_across_unequal_recordings(self) -> None:
+        self.write_video("side", 5, fps=24)
+        self.write_video("rear", 3, fps=10)
+        self.write_timestamps("side", [(0, 0.04), (1, 0.08), (2, 0.12), (3, 0.16), (4, 0.2)])
+        self.write_timestamps("rear", [(0, 0.125), (1, 0.25), (2, 0.5), (3, 0.2)])
+        endpoint = "/sessions/test_session/analysis/frame"
+        with patch.object(runner_module, "SESSIONS_DIR", self.sessions_dir):
+            client = TestClient(station_app.app)
+            self.assertEqual(client.get("/sessions/test_session").json()["review_media_views"], ["side", "rear"])
+            for view, seconds, index in (
+                ("rear", 0.2, 1),  # Side frame 4; stale rear CSV index 3 has no video frame.
+                ("side", 0.125, 2),  # Rear frame 0.
+                ("rear", 0.375, 1),  # Exact tie goes to the earlier time.
+                ("rear", 0, 0),
+                ("rear", 2, 2),
+            ):
+                with self.subTest(view=view, seconds=seconds):
+                    matched = client.get(endpoint, params={"view": view, "time_seconds": seconds})
+                    exact = client.get(endpoint, params={"view": view, "frame": index})
+                    self.assertEqual(matched.status_code, 200)
+                    self.assertEqual(exact.status_code, 200)
+                    self.assertEqual(matched.content, exact.content)
+
+    def test_legacy_timing_and_missing_media(self) -> None:
+        self.write_video("rear")
+        (self.session_dir / "analysis" / "side").mkdir(parents=True)
+        (self.session_dir / "raw" / "side.mp4").touch()
+        endpoint = "/sessions/test_session/analysis/frame"
+        with patch.object(runner_module, "SESSIONS_DIR", self.sessions_dir):
+            client = TestClient(station_app.app)
+            detail = client.get("/sessions/test_session").json()
+            self.assertIn("side", detail["available_views"])
+            self.assertEqual(detail["review_media_views"], ["rear"])
+            query = {"view": "rear", "time_seconds": 1.8}
+            self.assertEqual(client.get(endpoint, params=query).status_code, 409)
+            self.write_metrics("rear", (), [{"frame": 1, "Time_seconds": 1.0}, {"frame": 2, "Time_seconds": 2.0}])
+            matched = client.get(endpoint, params=query)
+            self.assertEqual(matched.status_code, 200)
+            self.assertEqual(matched.content, client.get(endpoint, params={"view": "rear", "frame": 2}).content)
+
+    def test_frame_endpoint_requires_one_valid_selector(self) -> None:
+        with patch.object(runner_module, "SESSIONS_DIR", self.sessions_dir):
+            client = TestClient(station_app.app)
+            for selector in ({}, {"time_seconds": 0, "frame": 0}, {"time_seconds": -1}, {"time_seconds": "inf"}):
+                with self.subTest(selector=selector):
+                    response = client.get("/sessions/test_session/analysis/frame", params={"view": "side", **selector})
+                    self.assertEqual(response.status_code, 422)
 
     def test_frame_endpoint_rejects_invalid_view(self) -> None:
         with patch.object(runner_module, "SESSIONS_DIR", self.sessions_dir):

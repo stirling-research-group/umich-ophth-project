@@ -14,6 +14,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import CalibrationOverlay from '../components/CalibrationOverlay'
+import PreviewFrame from '../components/PreviewFrame'
 import SectionHeader from '../components/SectionHeader'
 import StatusPill from '../components/StatusPill'
 import { useAuth } from '../auth'
@@ -400,16 +402,25 @@ function categoryBands(points, summary, metricKey) {
   })
 }
 
-function PostureOverTime({ sessionId, metric, summary }) {
+function PostureOverTime({ sessionId, metric, summary, reviewViews = [metric.view] }) {
   const [series, setSeries] = useState(null)
   const [seriesLoading, setSeriesLoading] = useState(false)
   const [seriesError, setSeriesError] = useState('')
   const [selectedPoint, setSelectedPoint] = useState(null)
   const [keyboardSelection, setKeyboardSelection] = useState(false)
-  const [frameUrl, setFrameUrl] = useState('')
-  const [frameLoading, setFrameLoading] = useState(false)
-  const [frameError, setFrameError] = useState('')
+  const [selectedView, setSelectedView] = useState(metric.view)
+  const [frameResult, setFrameResult] = useState(null)
+  const [showGuide, setShowGuide] = useState(false)
   const canLoad = metricCanLoad(summary)
+  const displayedView = reviewViews.includes(selectedView) ? selectedView : reviewViews[0]
+  let framePath = null
+  if (selectedPoint && displayedView) {
+    const query = new URLSearchParams({ view: displayedView })
+    if (displayedView === metric.view) query.set('frame', selectedPoint.frame)
+    else query.set('time_seconds', selectedPoint.time_seconds)
+    framePath = `/sessions/${encodeURIComponent(sessionId)}/analysis/frame?${query}`
+  }
+  const displayedFrame = frameResult?.path === framePath ? frameResult : null
 
   useEffect(() => {
     if (!canLoad) {
@@ -448,21 +459,12 @@ function PostureOverTime({ sessionId, metric, summary }) {
   }, [canLoad, metric.key, sessionId])
 
   useEffect(() => {
-    if (!selectedPoint) {
-      setFrameUrl('')
-      setFrameLoading(false)
-      setFrameError('')
-      return undefined
-    }
+    if (!framePath) return undefined
 
     const controller = new AbortController()
-    let active = true
     let objectUrl = ''
-    setFrameUrl('')
-    setFrameLoading(true)
-    setFrameError('')
-    const path = `/sessions/${encodeURIComponent(sessionId)}/analysis/frame?view=${metric.view}&frame=${selectedPoint.frame}`
-    stationFetch(path, { signal: controller.signal })
+    setFrameResult(null)
+    stationFetch(framePath, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           let message = 'Could not load the selected video frame.'
@@ -477,31 +479,29 @@ function PostureOverTime({ sessionId, metric, summary }) {
         return response.blob()
       })
       .then((blob) => {
+        if (controller.signal.aborted) return
         if (!blob.type.startsWith('image/')) {
           throw new Error('The selected frame was not returned as an image.')
         }
         objectUrl = URL.createObjectURL(blob)
-        if (active) setFrameUrl(objectUrl)
+        setFrameResult({ path: framePath, url: objectUrl })
       })
       .catch((error) => {
-        if (active && !controller.signal.aborted) {
-          setFrameError(error.message || 'Could not load the selected video frame.')
+        if (!controller.signal.aborted) {
+          setFrameResult({ path: framePath, error: error.message || 'Could not load the selected video frame.' })
         }
       })
-      .finally(() => {
-        if (active) setFrameLoading(false)
-      })
     return () => {
-      active = false
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [metric.view, selectedPoint, sessionId])
+  }, [framePath])
 
   const selectPoint = (point, channel = 'value', fromKeyboard = false) => {
     const value = point[channel]
     if (!Number.isFinite(value)) return
     setKeyboardSelection(fromKeyboard)
+    setSelectedView(metric.view)
     setSelectedPoint({
       frame: point.frame,
       time_seconds: point.time_seconds,
@@ -723,15 +723,44 @@ function PostureOverTime({ sessionId, metric, summary }) {
       <div className='posture-detail-grid'>
         <PostureCategoryCard metric={metric} summary={summary} />
         <aside className='card selected-frame-card' aria-live='polite'>
-          <h4>Selected frame</h4>
+          <div className='selected-frame-heading'>
+            <h4>Selected frame</h4>
+            {selectedPoint && (reviewViews.length > 1 ? (
+              <div className='frame-view-switch' role='group' aria-label='Recorded camera view'>
+                {reviewViews.map((view) => (
+                  <button
+                    type='button'
+                    key={view}
+                    aria-pressed={displayedView === view}
+                    onClick={() => setSelectedView(view)}
+                  >
+                    {viewName(view)}
+                  </button>
+                ))}
+              </div>
+            ) : displayedView && <span className='muted small'>{viewName(displayedView)} view</span>)}
+          </div>
           {!selectedPoint ? <p className='muted'>Select a point on the graph to view that moment in the session.</p>
-            : frameLoading ? <p className='muted'>Loading selected frame…</p>
-              : frameError ? <p className='posture-load-error' role='alert'>{frameError}</p>
-                : frameUrl ? <img className='selected-frame-image' src={frameUrl} alt={`Recorded ${viewName(metric.view).toLowerCase()} view at ${formatTime(selectedPoint.time_seconds)}`} />
-                  : <p className='muted'>The selected frame is unavailable.</p>}
+            : !displayedView ? <p className='muted'>No recorded video is available for this session.</p>
+              : !displayedFrame ? <p className='muted'>Loading selected frame…</p>
+                : displayedFrame.error ? <p className='posture-load-error' role='alert'>{displayedFrame.error}</p>
+                  : (
+                    <>
+                      <PreviewFrame
+                        className='selected-frame-image'
+                        src={displayedFrame.url}
+                        alt={`Recorded ${displayedView} view nearest ${formatTime(selectedPoint.time_seconds)}`}
+                        overlay={showGuide && <CalibrationOverlay />}
+                      />
+                      <label className='calibration-guide-toggle'>
+                        <input type='checkbox' checked={showGuide} onChange={(event) => setShowGuide(event.target.checked)} />
+                        Show calibration guide
+                      </label>
+                    </>
+                  )}
           {selectedPoint ? (
             <dl className='selected-frame-context'>
-              <div><dt>Time</dt><dd>{formatTime(selectedPoint.time_seconds)}</dd></div>
+              <div><dt>Chart time</dt><dd>{formatTime(selectedPoint.time_seconds)}</dd></div>
               {metric.key === 'neck_flexion_extension' ? (
                 <>
                   <div><dt>Neck angle</dt><dd>{formatMetricValue(selectedPoint.value, unit)}</dd></div>
@@ -775,7 +804,7 @@ function PostureOverTime({ sessionId, metric, summary }) {
                   ) : null}
                 </>
               ) : null}
-              <div><dt>Frame</dt><dd>{selectedPoint.frame}</dd></div>
+              <div><dt>{viewName(metric.view)} chart frame</dt><dd>{selectedPoint.frame}</dd></div>
             </dl>
           ) : null}
         </aside>
@@ -898,6 +927,7 @@ function SessionDetail({ detail, status, recordedAt, retryingView, onRetry }) {
       sessionId={detail.session_id}
       metric={selectedDefinition}
       summary={selectedSummary}
+      reviewViews={detail.review_media_views}
     />
   </>
 }

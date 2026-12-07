@@ -1,0 +1,8 @@
+export default function CalibrationOverlay() {
+  return (
+    <svg className='calibration-overlay' aria-hidden='true' focusable='false'>
+      <line x1='50%' y1='0%' x2='50%' y2='100%' />
+      <line x1='0%' y1='50%' x2='100%' y2='50%' />
+    </svg>
+  )
+}

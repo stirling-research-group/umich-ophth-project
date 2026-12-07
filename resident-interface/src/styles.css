@@ -107,7 +107,63 @@
 .posture-category-content{display:flex;align-items:center;gap:16px}
 .posture-category-content .posture-exposure-legend{flex:1;min-width:0;margin:0}
 .posture-category-card>p.muted,.selected-frame-card>p{font-size:13px;line-height:1.5}
-.selected-frame-image{display:block;width:100%;max-height:300px;object-fit:contain;background:#1d2833;border-radius:8px}
+.selected-frame-image{max-height:300px;background:#1d2833;border-radius:8px}
+.selected-frame-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.selected-frame-heading h4{margin:0}
+.frame-view-switch{display:inline-flex;border:1px solid #ccd5dc;border-radius:7px}
+.frame-view-switch button{padding:5px 12px;border:0;border-radius:6px;background:transparent;color:#29485d;font-size:13px;font-weight:700;cursor:pointer}
+.frame-view-switch button[aria-pressed=true]{background:#173b57;color:white}
+.preview-frame {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  width: 100%;
+  overflow: hidden;
+}
+.camera-preview > .preview-frame {
+  align-self: stretch;
+  min-height: 250px;
+}
+.preview-frame > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.preview-overlay-viewport {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template: 100% / 100%;
+  container-type: size;
+  pointer-events: none;
+}
+.preview-overlay-content {
+  /* Match object-fit: contain, using the decoded image's aspect ratio. */
+  position: relative;
+  width: min(100%, calc(100cqh * var(--frame-ratio)));
+  aspect-ratio: var(--frame-ratio);
+  overflow: hidden;
+}
+.calibration-overlay {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: white;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  filter: drop-shadow(0 0 1px black);
+}
+.calibration-guide-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
+}
 .selected-frame-context{display:grid;gap:8px;margin:14px 0 0}
 .selected-frame-context>div{display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px;font-size:12px}
 .selected-frame-context dt{color:#6e7a86}

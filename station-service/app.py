@@ -172,9 +172,14 @@ def get_session(session: AccessibleSession) -> dict[str, Any]:
         detail = session_detail(session.session_id)
     except OpenPoseRunnerError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from error
-    detail["review_media_available"] = session.identity.kind == "browser" and any(
-        (session.directory / "raw" / f"{view}.mp4").is_file() for view in detail["available_views"]
-    )
+    review_views = []
+    if session.identity.kind == "browser":
+        for view in detail["available_views"]:
+            video = session.directory / "raw" / f"{view}.mp4"
+            if video.is_file() and video.stat().st_size > 0:
+                review_views.append(view)
+    detail["review_media_views"] = review_views
+    detail["review_media_available"] = bool(review_views)
     return detail
 
 
@@ -200,11 +205,12 @@ def get_session_metric_time_series(session: AccessibleSession, metric: str) -> d
 def get_session_analysis_frame(
     session: AccessibleSession,
     view: str,
-    frame: int = Query(ge=0),
+    frame: int | None = Query(None, ge=0),
+    time_seconds: float | None = Query(None, ge=0, allow_inf_nan=False),
 ) -> Response:
     require_station(session.identity)
     try:
-        image = saved_video_frame(session.directory, view, frame)
+        image = saved_video_frame(session.directory, view, frame, time_seconds=time_seconds)
         return Response(content=image, media_type="image/jpeg")
     except AnalysisDataError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from error
