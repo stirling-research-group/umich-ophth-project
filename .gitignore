@@ -21,22 +21,36 @@ models/
 # Python
 __pycache__/
 *.py[cod]
-station-service/.venv/
+.venv/
+venv/
 station-service/camera_config.json
 station-service/sessions/
 station-service/auth.sqlite3*
+*.sqlite
+*.sqlite3
+*.sqlite*-journal
+*.sqlite*-wal
+*.sqlite*-shm
+station-service/camera_*.jpg
 
 # React / Vite
 **/node_modules/
 **/dist/
 **/.vite/
+.expo/
+build/
 
 # Environment files
 **/.env
 **/.env.*
 !**/.env.example
+*.key
+*.pfx
+*.p12
+*.pem
 
 # Logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

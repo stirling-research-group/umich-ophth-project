@@ -1,39 +1,52 @@
-# Ergonomic Training Station for Ophthalmology
+# Ophthalmology resident ergonomics training station
 
-This project records ophthalmology training sessions from configured Side and Rear/rear-oblique cameras, runs OpenPose BODY_25, and derives posture measures for training feedback. Residents can review completed sessions and ergonomic exposure in the React interface. The measures are research heuristics, not a validated clinical injury-risk score.
+## Project overview
 
-## Pipeline
+A resident records a practice session from Side and Rear cameras. OpenPose BODY_25 supplies the landmarks used to measure neck, trunk and shoulder posture. The station reports time in each Reference Zone and selected RULA-derived categories for training feedback. The desktop supports recording and review. The mobile app reviews results for the signed-in account. Clinical diagnosis and a complete RULA grand score are outside the system’s scope.
 
-```text
-Resident session → camera recording → OpenPose BODY_25
-                 → posture analysis → Session Analysis
-```
+## System architecture
 
-The current measures are neck flexion/extension, forward trunk lean, lateral trunk lean, and shoulder hiking. The Side view supplies the first two; the Rear view supplies the latter two.
+| Component | Responsibility |
+| --- | --- |
+| [Station service](station-service/README.md) | Windows FastAPI process owns camera handles, recording, accounts, authorization, analysis jobs and frame retrieval. |
+| [Desktop](resident-interface/README.md) | React/Vite client subscribes to previews, controls sessions and inspects results. |
+| [OpenPose runtime](openpose-pipeline/README.md) | PowerShell wrappers run native Windows CPU or WSL2/NVIDIA inference. Install binaries and BODY_25 weights separately. |
+| Session storage | `station-service/sessions/<session_id>/` holds ownership metadata, videos, timestamps, landmarks, metrics and job logs. Local account data defaults to `station-service/auth.sqlite3`. |
+| [Mobile](resident-mobile/README.md) | Expo/React Native client calls the same authorized history and analysis APIs over HTTPS. |
+
+The three `anipose-pipeline-v*` directories, root Python requirements and baseline-model helper belong to earlier experiments. Install the station’s own requirements for the current system.
+
+## Resident and admin workflows
+
+1. Sign in, open **Cameras**, rescan if needed, assign distinct Side and Rear devices, and save the configuration.
+2. Practice on **Neutral Posture** with the live preview and optional calibration guide.
+3. Open **New Session**, enter a label and start. Hold your neutral position for the **first 10 seconds of recording**, then perform the practice task.
+4. Stop the session. The station saves the recordings and automatically runs OpenPose and posture analysis per view.
+5. Open **Session Analysis**. Review Reference Zone exposure and tracking coverage, select a posture, inspect the RULA-derived categories, and click a time-series point. Switch cameras to see the nearest recorded moment from the other view.
+
+Residents see their own sessions. Admins see all sessions, including unassigned legacy recordings, and use **Invite Users** on Home to send a single-use registration link.
 
 ## Quick start
 
-On a configured Windows workstation, double-click `start-station.cmd` or run `.\start-station.cmd` from PowerShell. It opens separate backend and frontend consoles. Open [the station interface](http://127.0.0.1:5173) when Vite is ready. Press Ctrl+C in each console to stop the servers.
+Use Windows PowerShell, Python with venv, and Node.js with npm (22.13 or newer for mobile). Start each block in a fresh terminal at the repository root.
 
-For first-time setup or manual startup, start the backend in one PowerShell window:
+**Backend.** On a new checkout, install dependencies and migrate the identity database. Bootstrap the first administrator once per development database.
 
 ```powershell
 cd station-service
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python -m alembic upgrade head
-python -m auth.create_admin # Run once, then use Invite Users to register residents.
+python -m auth.create_admin
 $env:AUTH_ALLOW_INSECURE_LOCAL_HTTP = "1"
-$env:OPENPOSE_BACKEND = "wsl" # Use "cpu" for the Windows CPU backend.
-uvicorn app:app --reload --host 127.0.0.1 --port 8000
+$env:OPENPOSE_BACKEND = "cpu"
+python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-For the Windows CPU fallback, use `$env:OPENPOSE_BACKEND = "cpu"` instead.
+Choose `wsl` for the configured NVIDIA workstation. A directly started backend defaults to CPU. Follow the [OpenPose build and smoke test](openpose-pipeline/README.md) before making a recording for analysis.
 
-OpenPose must be installed separately. See [OpenPose setup](./openpose-pipeline/README.md).
-
-Start the interface in another window:
+**Desktop.**
 
 ```powershell
 cd resident-interface
@@ -41,34 +54,30 @@ npm.cmd ci
 npm.cmd run dev -- --host 127.0.0.1
 ```
 
-Open [the station interface](http://127.0.0.1:5173) and log in. Residents register with an invitation from an administrator. The backend saves the signed-in owner's ID on new recordings. Administrators can see legacy recordings under **Unassigned**. See the [station setup and mobile API notes](./station-service/README.md) for database and HTTPS configuration.
+Open [the desktop station](http://127.0.0.1:5173). On subsequent runs, [start-station.cmd](start-station.cmd) starts both servers in separate windows. The launcher defaults to WSL and honors an existing `OPENPOSE_BACKEND` selection. Press Ctrl+C in each console to stop.
 
-## Interface
+**Mobile review.** Configure a trusted HTTPS station API reachable from the device. The desktop launcher binds to loopback. Follow the [physical-device networking guide](resident-mobile/README.md).
 
-| Page | Use |
-| --- | --- |
-| Home | View the latest authorized session summary. Administrators can invite residents. |
-| New Session | Select the session label and record using the configured cameras. |
-| Session Analysis | Browse saved sessions, posture metrics, plots, and analysis status. |
-| Cameras | Preview cameras and configure or rescan Side and Rear assignments. |
+```powershell
+cd resident-mobile
+npm.cmd ci
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
+notepad .env.local
+# Set EXPO_PUBLIC_API_BASE_URL to your reachable HTTPS API, save, then start Metro.
+npm.cmd start -- --lan
+```
 
-## Repository map
+## Current status and remaining work
 
-| Path | Contents |
-| --- | --- |
-| `station-service/` | Local FastAPI service for cameras, recording, OpenPose orchestration, posture analysis, and session APIs. |
-| `resident-interface/` | React/Vite resident-facing interface. |
-| `openpose-pipeline/` | Windows CPU and WSL/NVIDIA wrappers and installation instructions. |
-| `anipose-pipeline-v1/`–`anipose-pipeline-v3/` | Earlier DeepLabCut/Anipose experiments and outputs; not part of the current station workflow. |
-| `data/` | Local source research videos; see [data/README.md](./data/README.md). |
-| `models/` | Local DeepLabCut baseline project and model files; ignored by Git. |
-| `requirements.txt` | Root-level dependencies for the earlier Anipose/DeepLabCut experiments. |
-| `setup_baseline_model.py` | Earlier DeepLabCut baseline setup helper with workstation-specific paths. |
-| `testing.ipynb` | Small OpenCV check that opens a sample `.MOV` video and reports its frame properties. |
-| `.gitignore` | Excludes local videos, models, OpenPose assets, and generated outputs. |
+The station supports persistent camera assignments, live calibration guides, neutral preparation, recording, automatic processing, four posture measures, Reference Zone exposure, detailed categories and synchronized two-view inspection. Invite-only accounts and server-side ownership checks cover desktop and mobile review. Mobile supports sign-in, session history, charts and selected-point details.
 
-## Remaining Work
+Multi-station use still needs a centralized identity database, session catalog and analysis API. Remote image review needs authorized media storage and synchronization; raw video currently stays on the recording station. Production HTTPS, institutional access and retention arrangements, signed mobile distribution and device acceptance testing remain deployment work.
 
-### Resident mobile application
+## Handoff checklist
 
-Build the React Native app on the authenticated identity, session list, and analysis endpoints. A shared deployment will need HTTPS and a central session catalog. Review media stays on the recording station until a separate upload workflow exists.
+- [ ] Clone the repository and read this guide. Install backend dependencies, migrate the database and bootstrap a development admin.
+- [ ] Configure an OpenPose backend and run its short-video smoke test.
+- [ ] Start FastAPI and Vite, sign in, assign the station cameras and check both previews.
+- [ ] Run the [backend tests](station-service/README.md#tests), [desktop build](resident-interface/README.md#run-and-build) and [mobile checks](resident-mobile/README.md#verification).
+- [ ] Record a short two-camera session with a neutral opening. Verify analysis completes, chart points load frames, and switching views preserves chart time.
+- [ ] Follow the [demo flow](DEMO.md). Before organization transfer, confirm sharing clearance for historical camera snapshots and experiment outputs.

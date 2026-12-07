@@ -28,6 +28,8 @@ Expo's `--lan` starts Metro, which delivers the app to the phone. The station AP
 
 ## Connect a phone to the development API
 
+On a physical phone, `127.0.0.1` refers to the phone itself. For LAN development, use a reachable workstation address or DNS name covered by the trusted HTTPS certificate.
+
 1. Connect the phone and workstation to the same permitted network. Use a DNS name that resolves to the station or its HTTPS reverse proxy from the phone. Use a TLS certificate for that name that the device and app trust.
 2. Run the station API behind the HTTPS proxy, or serve TLS directly from Uvicorn. For direct TLS, run the following from `station-service/` after configuring the three environment variables with your LAN bind address and PEM file paths.
 

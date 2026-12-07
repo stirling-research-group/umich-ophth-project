@@ -68,6 +68,20 @@ Deploy the web app and API over HTTPS on the same site. Browser login sets a hos
 | `requirements.txt` | FastAPI, Uvicorn, OpenCV, and backend dependencies. |
 | `test_*.py` | Backend regression and unit tests. |
 
+## Cameras and lab troubleshooting
+
+In **Cameras**, rescan after connecting devices, assign distinct Side and Rear devices, then save. The manager uses stable device IDs; reassign old numeric indices in this screen. Preview and recording subscribe to station-owned streams. Leaving a preview releases its subscription while configured cameras stay open.
+
+On the lab workstation, GoPro Webcam uses a USB NCM network adapter. A Public network profile can leave the local GoPro firewall rule for Private networks inactive. Inspect the adapter, its profile and effective firewall rules in PowerShell:
+
+```powershell
+Get-NetAdapter | Select-Object Name, InterfaceDescription, InterfaceIndex, Status
+Get-NetConnectionProfile | Select-Object InterfaceAlias, InterfaceIndex, NetworkCategory
+Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName '*GoPro*' | Select-Object DisplayName, Enabled, Profile, Direction, Action
+```
+
+Match the USB adapter by interface index. Where institutional IT permits, classifying that specific adapter as Private allows its enabled Private-profile rule to apply. Ask IT to confirm the effective policy on managed machines. After the webcam utility reports a feed, rescan in Cameras and check the saved assignment.
+
 ## Session files
 
 ```text
@@ -98,6 +112,8 @@ Session Analysis exposes RULA-aligned posture categories for neck flexion/extens
 
 Category and reference-zone percentages use valid tracked time. The API reports valid tracking as a separate percentage of session time. Exposure percentages are `null` when tracking is unavailable. Legacy binary threshold exposure fields remain for backward compatibility and are deprecated. The prototype automates selected RULA components and does not calculate the complete RULA grand score.
 
+Recording stops → per-view OpenPose BODY_25 JSON → posture metrics and category summaries → Reference Zone exposure and time-series API. The first 10 seconds of recorded frames supply the personal baseline. Session detail identifies playable raw views in `review_media_views`; `available_views` may also include views with analysis artifacts alone.
+
 ## API workflow
 
 - `POST /auth/login` accepts JSON with `email` and `password` and sets the browser cookie. It is the browser counterpart of the native `POST /auth/token`; both verify passwords with the same function against the same database and return the same generic 401. `POST /auth/logout` revokes the current browser or native credential.
@@ -105,6 +121,7 @@ Category and reference-zone percentages use valid tracked time. The API reports 
 - `GET /cameras` reads the cached camera inventory; `POST /cameras/rescan` refreshes it. `GET`/`PUT /camera-config` reads or saves assignments.
 - `POST /sessions/start` and `/sessions/stop` record a session; stop starts analysis in the background.
 - `GET /sessions` and `/sessions/{session_id}` provide saved session history and details.
+- `GET /sessions/{session_id}/analysis/frame` takes `view=side` or `rear` and exactly one of `frame` or `time_seconds`. The first selects an exact index; the second uses that view’s frame timestamps on the session clock. Older sessions may supply times in the posture CSV. Missing timing produces an unavailable-sync response. Authorized desktop requests receive JPEGs.
 - `GET /sessions/{session_id}/analysis-status` reports progress.
 - `POST /sessions/{session_id}/analyze` starts the full OpenPose pipeline. `POST /sessions/{session_id}/analysis/{view}/retry` reruns posture analysis from existing JSON without rerunning OpenPose.
 
@@ -119,7 +136,8 @@ Native clients do not perform station camera or recording operations. Session de
 From `station-service/`:
 
 ```powershell
-python -m unittest discover
+python -m pip install httpx
+python -m unittest test_station_cameras test_session_analysis_data test_analysis_pipeline test_analysis_status_store test_auth test_posture_metrics
 ```
 
-The API `TestClient` tests also require `httpx`, which is not included in the runtime requirements: install it in the development environment with `python -m pip install httpx`.
+The suite uses simulated cameras, temporary databases and fixture sessions. Run these modules explicitly: broad discovery also imports `test_camera.py`, a manual hardware diagnostic that opens devices and writes camera snapshots.

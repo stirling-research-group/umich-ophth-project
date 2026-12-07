@@ -6,7 +6,8 @@ The resident-facing React/Vite app provides these pages:
 | --- | --- |
 | Log In | Sign in with an invited resident account or a bootstrapped admin account. |
 | Home | View the latest authorized session. Administrators can create invitation links. |
-| New Session | Start and monitor a recording session. |
+| Neutral Posture | Practice with the Side or Rear preview and center guide before establishing a baseline. |
+| New Session | Name, start, monitor and stop a recording. Hold neutral for the first 10 recorded seconds. |
 | Session Analysis | Browse saved sessions, metrics, and plots. |
 | Cameras | Preview cameras and configure Side/Rear assignments. |
 
@@ -16,7 +17,7 @@ The resident-facing React/Vite app provides these pages:
 | --- | --- |
 | `src/App.jsx` | Page routes. |
 | `src/components/` | Shared application shell and small display components. |
-| `src/pages/` | Home, New Session, Session Analysis, and Cameras pages. |
+| `src/pages/` | Resident pages and invitation/login screens. |
 | `src/auth.jsx`, `src/stationApi.js` | Identity from `/auth/me`, browser credentials, and the configurable API URL. |
 | `src/styles.css` | Application styles. |
 | `package.json` | Vite scripts and React dependencies. |
@@ -40,7 +41,11 @@ Create a production bundle with:
 npm.cmd run build
 ```
 
-The station-service owns physical cameras and recording. The UI reads session results from backend APIs; posture calculations run in Python, not React.
+The backend owns the physical cameras. The browser does not open camera devices directly. CameraPreview subscribes to the station MJPEG endpoint. PreviewFrame aligns CalibrationOverlay to the visible image, including when the preview has letterbox bars. Neutral Posture enables the guide by default; Cameras and recorded-frame review offer it on demand.
+
+## Read a completed session
+
+Reference Zone donuts summarize valid tracked time inside and outside each posture’s reference zone. Check trial coverage separately. Select a posture to see category percentages, the associated RULA component or adjustment, and its time series. Click a point or use the chart’s arrow keys. Neck and forward trunk open the exact Side frame; shoulder hiking and lateral trunk open Rear. Switching views keeps the chart time and asks for the nearest frame in the other recording. A single-camera session shows its available view. The calibration guide can be toggled on either image.
 
 ## Invite a resident for testing
 

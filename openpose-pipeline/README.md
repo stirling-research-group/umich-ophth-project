@@ -109,11 +109,12 @@ The wrapper expects the executable at `~/openpose/build/examples/openpose/openpo
 
 ### 5. Install BODY_25 models
 
-The model directory must contain `pose_deploy.prototxt` and `pose_iter_584000.caffemodel`. If the files are already in the Windows CPU installation, copy them into WSL (replace `<WINDOWS_USERNAME>`):
+The model directory must contain `pose_deploy.prototxt` and `pose_iter_584000.caffemodel`. If the files are already in the Windows CPU installation, start a WSL shell in the Windows repository checkout and save its mounted path before changing directories:
 
 ```bash
+repo_dir="$(pwd -P)"
 mkdir -p ~/openpose/models/pose/body_25
-cp -r "/mnt/c/Users/<WINDOWS_USERNAME>/Documents/umich-ophth-anipose/openpose-pipeline/openpose/models/pose/body_25/"* \
+cp -r "$repo_dir/openpose-pipeline/openpose/models/pose/body_25/"* \
   ~/openpose/models/pose/body_25/
 ls -lh ~/openpose/models/pose/body_25/
 ```
@@ -124,8 +125,7 @@ For the RTX 5070, compute capability 12.0 corresponds to `sm_120`; the CUDA arch
 
 ```bash
 cd ~/openpose
-rm -rf build
-mkdir build
+mkdir -p build
 cd build
 
 cmake .. \
@@ -145,18 +145,19 @@ ls ~/openpose/build/examples/openpose/openpose.bin
 
 ### 7. Optional direct WSL test
 
-From WSL, set `<WINDOWS_USERNAME>` and use a short test video:
+From WSL, reuse `repo_dir` from step 5 (or set it again from the checkout). Supply a readable WSL path to an approved short test clip when prompted:
 
 ```bash
-mkdir -p "/mnt/c/Users/<WINDOWS_USERNAME>/Documents/umich-ophth-anipose/openpose-pipeline/output/test/json"
+read -r -p "Test video path: " test_video
+mkdir -p "$repo_dir/openpose-pipeline/output/test/json"
 cd ~/openpose
 ./build/examples/openpose/openpose.bin \
-  --video "/mnt/c/Users/<WINDOWS_USERNAME>/Downloads/test_video.mp4" \
+  --video "$test_video" \
   --model_pose BODY_25 \
   --model_folder "$HOME/openpose/models/" \
   --number_people_max 1 \
   --frame_last 100 \
-  --write_json "/mnt/c/Users/<WINDOWS_USERNAME>/Documents/umich-ophth-anipose/openpose-pipeline/output/test/json" \
+  --write_json "$repo_dir/openpose-pipeline/output/test/json" \
   --display 0 \
   --render_pose 0
 ```
@@ -188,6 +189,9 @@ $env:OPENPOSE_BACKEND = "wsl"
 The selection applies to the workstation, not the resident. See [the station-service guide](../station-service/README.md) for backend startup and session output paths.
 
 ## Troubleshooting
+
+- CPU inference can be very slow. Use a short clip and `-FrameLast` for a smoke test; inspect per-view logs and status before retrying.
+- Run the Windows wrappers from PowerShell. For custom paths pass an absolute local drive path; a relative input resolves against the calling directory. The WSL wrapper maps drive letters to `/mnt/<drive>/` and uses the default WSL distribution. Verify that this distribution contains the build and model files.
 
 - **CPU executable/model missing:** verify the paths under `openpose/` above.
 - **WSL executable missing:** check `~/openpose/build/examples/openpose/openpose.bin`.

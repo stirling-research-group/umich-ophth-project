@@ -3,7 +3,7 @@
 These scripts convert the supplied research notebooks into reusable command-line
 analysis code.
 
-## Suggested project location
+## Project location
 
 ```text
 station-service/
@@ -67,20 +67,19 @@ For `--view side`, the script computes:
 For `--view rear`, the script computes:
 
 - trunk lateral lean
-- right/left shoulder hiking normalized by trunk length
+- right/left shoulder elevation change from baseline as a percentage of hip width
 
 `--view all` computes every notebook metric and is mainly useful for reproducing
 the original notebook experiments.
 
-## Thresholds copied from the notebook
+## Detection tolerances and posture categories
 
-- shoulder hiking: 0.01 normalized trunk-length ratio
-- neck flexion/extension: 5 degrees
-- trunk lateral lean: 5 degrees
-- trunk flexion/extension: 5 degrees
-
-These are research/development thresholds from the supplied notebook, not
-validated clinical cutoffs.
+The project detects a raised shoulder at an increase of 18% of hip width and
+side-bending at 5 degrees of absolute lateral tilt. Session Analysis uses
+RULA-aligned categories for neck and forward trunk posture, with a project
+tolerance of 5 degrees for an approximately upright trunk. See the
+[station service guide](../README.md) for Reference Zone definitions and
+how valid tracking time affects exposure percentages.
 
 ## Neutral baseline
 
@@ -91,9 +90,9 @@ keeps that behavior by default:
 --neutral-seconds 10
 ```
 
-For the resident interface, the eventual integration should ideally use the
-known neutral-reference interval stored in session metadata rather than assuming
-every session's first 10 seconds are neutral.
+The station runner uses the first 10 seconds of recording for the personal
+neutral baseline. Residents practice on the Neutral Posture page, then hold
+that position when recording starts in New Session.
 
 ## Confidence handling
 
