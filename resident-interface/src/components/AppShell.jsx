@@ -4,6 +4,7 @@ import { useAuth } from '../auth'
 
 const tabs = [
   { to: '/', label: 'Home', end: true },
+  { to: '/neutral-posture', label: 'Neutral Posture' },
   { to: '/new', label: 'New Session' },
   { to: '/history', label: 'Session Analysis' },
   { to: '/cameras', label: 'Cameras' },

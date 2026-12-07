@@ -113,6 +113,21 @@
 .frame-view-switch{display:inline-flex;border:1px solid #ccd5dc;border-radius:7px}
 .frame-view-switch button{padding:5px 12px;border:0;border-radius:6px;background:transparent;color:#29485d;font-size:13px;font-weight:700;cursor:pointer}
 .frame-view-switch button[aria-pressed=true]{background:#173b57;color:white}
+.neutral-layout > .card{min-width:0}
+.neutral-camera-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.neutral-camera-heading h3{margin:0}
+.neutral-preview{width:100%;aspect-ratio:4 / 3;grid-template:minmax(0,1fr) / minmax(0,1fr);overflow:hidden}
+.neutral-preview > span{padding:12px;text-align:center}
+.neutral-instructions{line-height:1.5}
+.neutral-instructions ul{padding-left:1.25em}
+.neutral-instructions li+li{margin-top:6px}
+.neutral-instructions details{padding-top:12px;border-top:1px solid #e1e6eb}
+.neutral-instructions summary{color:#29485d;font-weight:700;cursor:pointer}
+@media(max-width:560px){
+  body{min-width:0}
+  .tabs{height:auto;flex-wrap:wrap;gap:0 16px}
+  .tab{height:40px;white-space:nowrap}
+}
 .preview-frame {
   position: relative;
   display: grid;

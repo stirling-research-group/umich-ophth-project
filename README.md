@@ -13,7 +13,9 @@ The current measures are neck flexion/extension, forward trunk lean, lateral tru
 
 ## Quick start
 
-Start the backend in one PowerShell window:
+On a configured Windows workstation, double-click `start-station.cmd` or run `.\start-station.cmd` from PowerShell. It opens separate backend and frontend consoles. Open [the station interface](http://127.0.0.1:5173) when Vite is ready. Press Ctrl+C in each console to stop the servers.
+
+For first-time setup or manual startup, start the backend in one PowerShell window:
 
 ```powershell
 cd station-service

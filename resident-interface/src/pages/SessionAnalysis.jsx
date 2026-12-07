@@ -15,6 +15,7 @@ import {
   YAxis,
 } from 'recharts'
 import CalibrationOverlay from '../components/CalibrationOverlay'
+import CameraViewSwitch, { viewName } from '../components/CameraViewSwitch'
 import PreviewFrame from '../components/PreviewFrame'
 import SectionHeader from '../components/SectionHeader'
 import StatusPill from '../components/StatusPill'
@@ -166,10 +167,6 @@ function statusDisplay(status, stage) {
   if (stage === 'openpose') return { label: 'Processing', tone: 'warning', message: 'Processing pose keypoints…' }
   if (stage === 'posture_analysis') return { label: 'Processing', tone: 'warning', message: 'Generating posture metrics…' }
   return { label: 'Processing', tone: 'warning', message: 'Waiting for analysis…' }
-}
-
-function viewName(view) {
-  return view === 'side' ? 'Side' : view === 'rear' ? 'Rear' : view
 }
 
 function stageLabel(status) {
@@ -725,20 +722,9 @@ function PostureOverTime({ sessionId, metric, summary, reviewViews = [metric.vie
         <aside className='card selected-frame-card' aria-live='polite'>
           <div className='selected-frame-heading'>
             <h4>Selected frame</h4>
-            {selectedPoint && (reviewViews.length > 1 ? (
-              <div className='frame-view-switch' role='group' aria-label='Recorded camera view'>
-                {reviewViews.map((view) => (
-                  <button
-                    type='button'
-                    key={view}
-                    aria-pressed={displayedView === view}
-                    onClick={() => setSelectedView(view)}
-                  >
-                    {viewName(view)}
-                  </button>
-                ))}
-              </div>
-            ) : displayedView && <span className='muted small'>{viewName(displayedView)} view</span>)}
+            {selectedPoint && (
+              <CameraViewSwitch views={reviewViews} value={displayedView} onChange={setSelectedView} label='Recorded camera view' />
+            )}
           </div>
           {!selectedPoint ? <p className='muted'>Select a point on the graph to view that moment in the session.</p>
             : !displayedView ? <p className='muted'>No recorded video is available for this session.</p>

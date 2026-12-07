@@ -4,6 +4,7 @@ import AppShell from './components/AppShell'
 import { AcceptInvitationPage, LoginPage } from './pages/AuthPages'
 import Home from './pages/Home'
 import NewSession from './pages/NewSession'
+import NeutralPosture from './pages/NeutralPosture'
 import SessionAnalysis from './pages/SessionAnalysis'
 import Cameras from './pages/Cameras'
 
@@ -26,6 +27,7 @@ export default function App() {
         <Route element={<ProtectedStation />}>
           <Route path='/' element={<Home />} />
           <Route path='/new' element={<NewSession />} />
+          <Route path='/neutral-posture' element={<NeutralPosture />} />
           <Route path='/history' element={<SessionAnalysis />} />
           <Route path='/history/:sessionId' element={<SessionAnalysis />} />
           <Route path='/cameras' element={<Cameras />} />
