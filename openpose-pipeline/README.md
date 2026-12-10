@@ -200,3 +200,32 @@ The selection applies to the workstation, not the resident. See [the station-ser
 - **No output:** confirm the video path is local and accessible; inspect the wrapper's exit message and output directory.
 
 Keep local OpenPose binaries, model weights, raw videos, JSON keypoints, labeled videos, and generated outputs out of Git.
+
+## A beginner's guide to the tools
+
+Imagine pausing a Side recording and marking the person's nose, neck and shoulder on the picture. OpenPose estimates positions like these for each picture in the video. Each picture is a *frame*, and each estimated body point is a *keypoint*. The station's posture analysis can then use the positions to measure how the person moved over time.
+
+### What each tool does
+
+| Tool | Its job in this project |
+| --- | --- |
+| OpenPose and BODY_25 | OpenPose finds body points in an image. BODY_25 is the model used here. It looks for 25 named points in a consistent order. The model files contain the information OpenPose learned during training. |
+| PowerShell | The Windows program where you type the test commands. A file ending in `.ps1` is a saved set of PowerShell instructions. This folder's scripts start OpenPose with the settings the station uses. |
+| CPU and GPU | The CPU is the computer's general-purpose processor. The Windows version can run on it. A supported NVIDIA graphics processor (GPU) can perform many of the image calculations at once. |
+| WSL2, Ubuntu and CUDA | WSL2 lets Windows run a Linux environment. Ubuntu is the version of Linux used in this setup. CUDA lets the Linux version of OpenPose use the NVIDIA GPU. |
+| CMake and Make | When setting up the GPU version, CMake prepares instructions for building OpenPose from its source code. Make follows those instructions to produce the program you can run. |
+
+### How to read a one-frame test
+
+After setting up the Windows CPU version, open PowerShell in the repository's top folder. Type the first line, press Enter, and enter the full path to an approved test video when prompted. Then run the second line.
+
+```powershell
+$clip = Read-Host "Enter the full path to your test video"
+.\openpose-pipeline\run_openpose_cpu.ps1 -Video $clip -FrameLast 0
+```
+
+- `Read-Host` asks you for text. The equals sign saves your answer under the name `$clip` so the next line can use it. Enter the path as plain text, even if a folder name contains spaces.
+- `.\` means “start in the current folder.” The rest of the path names the script to run. `-Video` tells the script which file to read.
+- `-FrameLast 0` asks it to stop after the first frame. Frame counting begins at zero.
+
+Look in `openpose-pipeline/output/<video-name>/`, replacing `<video-name>` with your clip's name without its extension. Open `labeled.avi` to see where OpenPose placed the points. In the `json` folder, the matching text file holds those same estimates as numbers. For each detected person, `pose_keypoints_2d` lists three numbers per body point: its horizontal position, its vertical position and the model's confidence in that estimate. These are the values the station reads for posture analysis.

@@ -66,3 +66,39 @@ The component tests simulate Expo SecureStore and API responses. Use a physical 
 ## Deployment beyond development
 
 Provide an approved HTTPS API accessible to devices, organizational access controls and a database deployment, signed mobile builds with distribution identifiers, and device acceptance testing. Store and review session data under the institution’s privacy and retention requirements. Centralize the session catalog and analysis data if residents need access across workstations. Remote image review additionally needs an authorized media-serving path and storage pipeline before the API can advertise available review media.
+
+## A beginner's guide to the tools
+
+When you open the session list on your phone, the app asks the station for the sessions your account can see. The station answers with details such as a session name and whether analysis is complete. The app turns that answer into the list you can tap. The agreed set of requests the phone can make is called an **API**.
+
+### What each tool does
+
+| Tool | Its job in this project |
+| --- | --- |
+| React and React Native | React organizes the screen into reusable pieces called *components*, such as a session's status badge. React Native supplies the text, buttons and other phone controls those components use on iPhone and Android. |
+| TypeScript and TSX | TypeScript is JavaScript with a way to describe what kind of value code expects, such as text for a session name. A file ending in `.tsx` can also describe what appears on screen using tags such as `<Text>`. |
+| Node.js and npm | Node.js runs the development tools on your computer. npm installs the project's packages (reusable code) and runs tasks listed in [package.json](./package.json). |
+| Expo, Metro and Expo Go | Expo provides the tools to start the mobile project. Metro gathers the app's code and sends it to your phone during development. Expo Go is the app on the phone that opens that code when you scan the QR code. |
+| Expo SecureStore | After sign-in, the station issues a temporary token that lets the app request your sessions. SecureStore keeps that token in the phone's protected storage so the app can check whether you're still signed in when you reopen it. |
+
+### How to read one line from the session list
+
+Each row uses this line to show the status of a session. You can find it in [SessionsScreen.tsx](./src/screens/SessionsScreen.tsx).
+
+```tsx
+<StatusBadge status={item.analysis_status} />
+```
+
+- `<StatusBadge ... />` places a badge on the screen. The closing `/>` ends the tag.
+- `item` stands for the session in this row. The dot in `item.analysis_status` means “read the analysis status belonging to this session.”
+- The braces `{ }` use the value from that session. `status=` passes it to the badge. For example, when the station sends `complete`, the resident sees **Complete**.
+
+### How to read the phone preview command
+
+After completing [Install and start](#install-and-start), run this in PowerShell from the `resident-mobile` folder whenever you want to open the development preview.
+
+```powershell
+npm.cmd start -- --lan
+```
+
+`npm.cmd` runs npm on Windows. `start` selects this project's task for starting Expo. The first `--` passes the remaining option to Expo, and `--lan` makes the preview available on the local network. Scan the QR code on a phone connected to that network. Metro supplies the app itself. Signing in and loading sessions also require the station API address configured in `.env.local` to be reachable from the phone. Press **Ctrl+C** in PowerShell to stop the preview.
