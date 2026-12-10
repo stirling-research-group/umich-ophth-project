@@ -141,3 +141,50 @@ python -m unittest discover
 ```
 
 The suite uses simulated cameras, temporary databases and fixture sessions. The manual hardware diagnostic `python test_camera.py` runs only when invoked directly and writes images to a fresh system temporary directory.
+
+## A beginner's guide to the tools
+
+When you click **Start** on the New Session page, the browser sends a request to the station computer. The program in this folder receives that request and starts saving video from the configured cameras. That program is the **backend**. Its **API** is the set of requests it understands, such as “start recording” or “show my saved sessions.”
+
+### What each tool does
+
+| Tool | Its job at the station |
+| --- | --- |
+| Python | The language the developers use to write the station's instructions. Files ending in `.py` contain Python code. |
+| venv and pip | `venv` creates a folder called `.venv` where this project can keep its own Python tools. `pip` installs the packages (reusable code) listed in [requirements.txt](./requirements.txt). |
+| Uvicorn and FastAPI | Uvicorn listens for incoming requests. FastAPI matches each request to the Python instructions that handle it and sends the result back. |
+| OpenCV | Reads individual pictures, called *frames*, from the cameras. The station uses those frames to show a live preview and save video recordings. |
+| OpenPose | Examines a recorded frame and estimates where points such as the neck, shoulders and hips appear in the picture. The station's Python analysis uses those positions to calculate posture measurements. |
+| NumPy, pandas and Matplotlib | NumPy helps with calculations on many numbers, pandas works with tables of measurements, and Matplotlib draws plots from the results. |
+| SQLite, SQLAlchemy and Alembic | SQLite keeps account records in a local database file by default. SQLAlchemy lets Python read and write those records. Alembic updates the database structure when the software needs a change, such as adding a column. |
+
+In a saved session, an MP4 file holds the video. A **CSV** is a text table, much like a spreadsheet. The timestamp CSV records when each frame was captured. A **JSON** file stores labeled values. For example, OpenPose writes JSON files containing the body points it found in each frame.
+
+### How to read a little Python
+
+The station has a simple way to answer “Are you running?” These three lines come from [app.py](./app.py).
+
+```python
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+```
+
+- `@app.get("/health")` tells FastAPI to use the instructions below when someone asks to read the address ending in `/health`. Reading an address in a browser sends this kind of request, called a **GET**.
+- `def health()` names a small set of instructions, called a *function*. The empty parentheses mean it needs no inputs. The arrow and `dict[str, str]` describe its answer as a collection of text labels paired with text values.
+- The colon at the end of the `def` line starts the instructions. The spaces before `return` show that line belongs to the function. It sends back one pair: the label `"status"` and the value `"ok"`.
+
+### How to read the startup command
+
+PowerShell is where you type commands on Windows. After completing the [setup steps](#setup-and-start), with the project's Python environment active and PowerShell in the `station-service` folder, the line that starts the backend is:
+
+```powershell
+python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000
+```
+
+- `python -m uvicorn` asks Python to run the installed Uvicorn server.
+- In `app:app`, the first `app` points to the file `app.py`. The second is the name of the FastAPI application inside that file.
+- `--reload` restarts the server when you edit its Python code during development.
+- `--host 127.0.0.1` means “listen on this computer.” `--port 8000` selects the numbered connection where the server listens.
+
+With the server running, open the [local health check](http://127.0.0.1:8000/health) in a browser on the station. Seeing `{"status":"ok"}` means the backend answered your request. When you are finished, press **Ctrl+C** in the PowerShell window that started it.

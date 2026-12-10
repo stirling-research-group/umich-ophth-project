@@ -71,15 +71,6 @@ npm.cmd start -- --lan
 
 ## Current status and remaining work
 
-The station supports persistent camera assignments, live calibration guides, neutral preparation, recording, automatic processing, four posture measures, Reference Zone exposure, detailed categories and synchronized two-view inspection. Invite-only accounts and server-side ownership checks cover desktop and mobile review. Mobile supports sign-in, session history, charts and selected-point details.
+The station supports persistent camera assignments, live calibration guides, neutral preparation, recording, automatic processing, four posture measures, Reference Zone exposure, detailed categories and synchronized two-view inspection. Invite-only accounts and server-side ownership checks cover desktop and mobile review. Mobile supports sign-in, session history, charts and selected-point details but need to make sign-ins consistent across different devices (right now if I make an account on my desktop, my phone or another desktop won't recognize that login).
 
-Multi-station use still needs a centralized identity database, session catalog and analysis API. Remote image review needs authorized media storage and synchronization; raw video currently stays on the recording station. Production HTTPS, institutional access and retention arrangements, signed mobile distribution and device acceptance testing remain deployment work.
-
-## Handoff checklist
-
-- [ ] Clone the repository and read this guide. Install backend dependencies, migrate the database and bootstrap a development admin.
-- [ ] Configure an OpenPose backend and run its short-video smoke test.
-- [ ] Start FastAPI and Vite, sign in, assign the station cameras and check both previews.
-- [ ] Run the [backend tests](station-service/README.md#tests), [desktop build](resident-interface/README.md#run-and-build) and [mobile checks](resident-mobile/README.md#verification).
-- [ ] Record a short two-camera session with a neutral opening. Verify analysis completes, chart points load frames, and switching views preserves chart time.
-- [ ] Follow the [demo flow](DEMO.md). Before organization transfer, confirm sharing clearance for historical camera snapshots and experiment outputs.
+Multi-station use still needs a centralized identity database, session catalog and analysis API (referring to that last sentence in previous paragraph). Raw video currently stays on the recording station. The overlay with a "shadow outline" of the person to line up posture also needs to be implemented (right now we just have gridlines set up).

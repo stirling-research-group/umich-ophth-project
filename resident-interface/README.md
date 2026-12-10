@@ -83,3 +83,47 @@ When finished, run this from `station-service/` and refresh Session Analysis:
 ```powershell
 .\.venv\Scripts\python.exe demo_session.py remove
 ```
+
+## A beginner's guide to the tools
+
+When you choose **Rear** on the Neutral Posture page, two parts of the project work together. The **frontend** is the part you see in the browser. It draws the camera selector and displays the picture. The **backend** is the program running on the station computer. It manages the cameras and supplies the video. This folder contains the browser frontend. The phone app lives in [resident-mobile](../resident-mobile/), and the backend lives in [station-service](../station-service/).
+
+### What each tool does
+
+| Tool | What it does in this project |
+| --- | --- |
+| JavaScript | The language used to give the browser instructions, such as which camera picture to display after you make a selection. |
+| React | Helps developers build a screen from reusable pieces called *components*. A component can be as small as a heading or as large as the camera preview. React updates the screen when a value such as the selected camera changes. |
+| HTML, JSX and CSS | HTML describes the parts of a web page, such as headings and buttons. JSX lets developers write HTML-like elements inside JavaScript. CSS sets their appearance, including size, spacing and color. |
+| Node.js | Runs JavaScript on the developer's computer outside the browser. Here it runs the tools that prepare the website for the browser. The station's camera service runs separately using Python. |
+| npm | A tool included with Node.js. It installs *packages* (code the project uses) and runs named tasks. This folder's [package.json](./package.json) lists both. |
+| Vite | Starts a local copy of the website that updates as you edit. It also prepares the files for the finished website when you run the build command. |
+| React Native and Expo | The phone app uses React Native to build screens from phone controls. Expo supplies tools to start the app during development and try it on a phone. You can work on the browser interface using React and Vite alone. |
+| TypeScript | The phone app uses this form of JavaScript to describe what kind of value is expected. For example, a camera label is text. TypeScript can flag a number used in its place before you run the app. |
+
+### How to read a little React code
+
+Here is a simplified version of the project's [SectionHeader component](./src/components/SectionHeader.jsx). Read this as an example of what goes in a `.jsx` file.
+
+```jsx
+function SectionHeader({ title }) {
+  return <h2>{title}</h2>
+}
+```
+
+If a page includes `<SectionHeader title="Neutral Posture" />`, the resident sees the heading **Neutral Posture**. Here is how to read the symbols in the example.
+
+- `function SectionHeader` names a reusable set of instructions. The parentheses hold its inputs. Here, `{ title }` picks out the input named `title`.
+- `title="Neutral Posture"` supplies the text for this particular heading. Another page can supply different text to the same component.
+- `return` gives React the piece of the screen to display. The tags `<h2>` and `</h2>` mark the start and end of a heading. Between them, `{title}` inserts the supplied text.
+
+### How to read a startup command
+
+PowerShell is a Windows *terminal*, a window where you type commands. For example, with the project's dependencies installed, these two lines start the browser frontend from the repository's top folder. Press Enter after each line.
+
+```powershell
+cd resident-interface
+npm.cmd run dev
+```
+
+`cd` means “change directory” and moves you into this app's folder. `npm.cmd` invokes npm on Windows, `run` asks it to perform a named task, and `dev` is the task that starts Vite. Open the local address Vite prints to see the website. Press **Ctrl+C** in that terminal to stop it. Features that use cameras or saved sessions also need the station backend running.
