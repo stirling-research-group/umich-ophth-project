@@ -10,6 +10,9 @@ openpose-pipeline/openpose/output/
 # Large pretrained weights
 *.caffemodel
 
+# Legacy Anipose evaluation CSVs and plots
+/anipose-pipeline-v*/pipeline_test_results*/
+
 # Existing project outputs
 models/
 **/pose-2d/

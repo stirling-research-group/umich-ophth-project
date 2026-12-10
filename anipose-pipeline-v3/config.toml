@@ -2,7 +2,9 @@
 
 project = "anipose-pipeline-v3"
 
-model_folder = "C:/Users/jrsch/Documents/umich-ophth-anipose/models/ophtho-baseline-human-Jason-2026-09-29"
+# Legacy experiment. Run from this pipeline directory and set the folder below
+# to the generated DeepLabCut project under the repository models directory.
+model_folder = "../models/YOUR_DLC_PROJECT"
 
 nesting = 1
 video_extension = "mp4"

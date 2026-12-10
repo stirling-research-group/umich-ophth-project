@@ -1,5 +1,7 @@
 # Ophthalmology resident ergonomics training station
 
+On a configured Windows workstation, run `.\start-station.cmd` from the repository root to launch the station backend and React frontend, then open [the station interface](http://127.0.0.1:5173).
+
 ## Project overview
 
 A resident records a practice session from Side and Rear cameras. OpenPose BODY_25 supplies the landmarks used to measure neck, trunk and shoulder posture. The station reports time in each Reference Zone and selected RULA-derived categories for training feedback. The desktop supports recording and review. The mobile app reviews results for the signed-in account. Clinical diagnosis and a complete RULA grand score are outside the system’s scope.

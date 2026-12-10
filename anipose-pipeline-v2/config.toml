@@ -2,8 +2,9 @@
 
 project = "anipose-pipeline-v2"
 
-# Path to the DeepLabCut model generated via setup_baseline_model.py
-model_folder = "C:/Users/jrsch/Documents/umich-ophth-anipose/models/ophtho-baseline-human-Jason-2026-09-29"
+# Legacy experiment. Run from this pipeline directory and set the folder below
+# to the generated DeepLabCut project under the repository models directory.
+model_folder = "../models/YOUR_DLC_PROJECT"
 
 # There is one folder ("sample01") between the project rootand videos-raw, so nesting = 1.
 nesting = 1

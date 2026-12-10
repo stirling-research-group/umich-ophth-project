@@ -137,7 +137,7 @@ From `station-service/`:
 
 ```powershell
 python -m pip install httpx
-python -m unittest test_station_cameras test_session_analysis_data test_analysis_pipeline test_analysis_status_store test_auth test_posture_metrics
+python -m unittest discover
 ```
 
-The suite uses simulated cameras, temporary databases and fixture sessions. Run these modules explicitly: broad discovery also imports `test_camera.py`, a manual hardware diagnostic that opens devices and writes camera snapshots.
+The suite uses simulated cameras, temporary databases and fixture sessions. The manual hardware diagnostic `python test_camera.py` runs only when invoked directly and writes images to a fresh system temporary directory.
