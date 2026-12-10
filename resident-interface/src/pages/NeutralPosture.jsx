@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import CalibrationOverlay from '../components/CalibrationOverlay'
 import CameraPreview from '../components/CameraPreview'
-import CameraViewSwitch from '../components/CameraViewSwitch'
+import { viewName } from '../components/CameraViewSwitch'
 import SectionHeader from '../components/SectionHeader'
 import { stationRequest } from '../stationApi'
 
@@ -15,25 +15,36 @@ export default function NeutralPosture() {
   useEffect(() => {
     const controller = new AbortController()
     const options = { signal: controller.signal }
+    let refreshTimer
     async function loadCameras() {
       try {
         const [config, inventory] = await Promise.all([
           stationRequest('/camera-config', options),
           stationRequest('/cameras', options),
         ])
-        const connected = new Set(inventory.cameras.filter((camera) => camera.connected).map((camera) => camera.id))
+        const readyIds = new Set(inventory.cameras
+          .filter((camera) => camera.connected && camera.availability === 'available')
+          .map((camera) => camera.id))
         const assigned = {}
         for (const view of ['side', 'rear']) {
           const id = config[`${view}_camera_id`]
-          if (typeof id === 'string' && connected.has(id)) assigned[view] = id
+          if (typeof id === 'string' && readyIds.has(id)) assigned[view] = id
         }
-        if (!controller.signal.aborted) setCameraIds(assigned)
+        if (controller.signal.aborted) return
+        setCameraIds(assigned)
+        setPreferredView((current) => assigned[current] ? current : Object.keys(assigned)[0] ?? 'side')
+        setLoadError('')
       } catch (error) {
         if (!controller.signal.aborted) setLoadError(error.message || 'Could not load station cameras.')
+      } finally {
+        if (!controller.signal.aborted) refreshTimer = window.setTimeout(loadCameras, 2000)
       }
     }
     loadCameras()
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      window.clearTimeout(refreshTimer)
+    }
   }, [])
 
   const views = Object.keys(cameraIds ?? {})
@@ -47,7 +58,14 @@ export default function NeutralPosture() {
         <section className='card'>
           <div className='neutral-camera-heading'>
             <h3>Live camera</h3>
-            <CameraViewSwitch views={views} value={view} onChange={setPreferredView} label='Live camera view' />
+            {cameraId && (
+              <label className='neutral-view-selector'>
+                Camera view:
+                <select value={view} onChange={(event) => setPreferredView(event.target.value)} disabled={views.length === 1}>
+                  {views.map((role) => <option key={role} value={role}>{viewName(role)}</option>)}
+                </select>
+              </label>
+            )}
           </div>
           <div className='camera-preview large neutral-preview'>
             {cameraId ? (
@@ -63,7 +81,8 @@ export default function NeutralPosture() {
               <input type='checkbox' checked={showGuide} onChange={(event) => setShowGuide(event.target.checked)} />
               Show calibration guide
             </label>
-          ) : (loadError || cameraIds) && <Link to='/cameras'>Open Cameras</Link>}
+          ) : null}
+          {views.length < 2 && (cameraIds || loadError) && <Link to='/cameras'>Open Cameras</Link>}
         </section>
 
         <section className='card neutral-instructions'>

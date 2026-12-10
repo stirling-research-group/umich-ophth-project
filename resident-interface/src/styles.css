@@ -116,6 +116,8 @@
 .neutral-layout > .card{min-width:0}
 .neutral-camera-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 .neutral-camera-heading h3{margin:0}
+.neutral-view-selector{display:inline-flex;align-items:center;gap:8px;color:#29485d;font-size:13px;font-weight:700}
+.neutral-view-selector select{padding:5px 8px;border:1px solid #ccd5dc;border-radius:7px;background:white;color:inherit}
 .neutral-preview{width:100%;aspect-ratio:4 / 3;grid-template:minmax(0,1fr) / minmax(0,1fr);overflow:hidden}
 .neutral-preview > span{padding:12px;text-align:center}
 .neutral-instructions{line-height:1.5}
