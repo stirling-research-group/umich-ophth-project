@@ -2,18 +2,21 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import http.client
 import logging
 import platform
 import queue
+import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
 import comtypes
 import cv2
 
 from camera_config import load_config, save_config
+import gopro_usb
 
 logger = logging.getLogger(__name__)
 RECORDER_QUEUE_SIZE = 8
@@ -24,7 +27,11 @@ FRAME_WAIT_SECONDS = 5
 class CameraDevice:
     id: str
     display_name: str
-    backend_index: int
+    backend_index: int | None
+    device_path: str | None = None
+    moniker_fallback: str | None = None
+    usb: gopro_usb.Camera | None = None
+    discovery_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,7 +118,6 @@ def _enumerate_directshow_devices() -> list[CameraDevice]:
         return []
 
     devices: list[CameraDevice] = []
-    seen_ids: set[str] = set()
     try:
         moniker, count = monikers.Next(1)
     except ValueError:
@@ -127,21 +133,16 @@ def _enumerate_directshow_devices() -> list[CameraDevice]:
             device_path = property_bag.Read("DevicePath", pErrorLog=None)
         except COMError:
             device_path = None
-        stable_path = str(device_path).strip() if device_path else ""
-        if not stable_path:
-            stable_path = _moniker_display_name(moniker).strip()
+        device_path = str(device_path).strip() if device_path else None
+        moniker_fallback = None if device_path else _moniker_display_name(moniker).strip()
+        stable_path = device_path or moniker_fallback
         if not stable_path:
             raise RuntimeError(
                 f"DirectShow did not provide a stable identifier for {display_name!r}."
             )
 
         stable_id = _stable_device_id(stable_path)
-        if stable_id in seen_ids:
-            raise RuntimeError(
-                f"DirectShow returned a duplicate stable identifier for {display_name!r}."
-            )
-        seen_ids.add(stable_id)
-        devices.append(CameraDevice(stable_id, display_name, len(devices)))
+        devices.append(CameraDevice(stable_id, display_name, len(devices), device_path, moniker_fallback))
         logger.info(
             "event=camera_device_enumerated camera_id=%s display_name=%r backend_index=%s",
             stable_id,
@@ -153,7 +154,7 @@ def _enumerate_directshow_devices() -> list[CameraDevice]:
     return devices
 
 
-def enumerate_directshow_devices() -> list[CameraDevice]:
+def read_directshow_devices() -> list[CameraDevice]:
     if platform.system() != "Windows":
         raise RuntimeError("Stable camera discovery currently requires Windows DirectShow.")
 
@@ -164,7 +165,57 @@ def enumerate_directshow_devices() -> list[CameraDevice]:
         comtypes.CoUninitialize()
 
 
-def open_device(device: CameraDevice) -> cv2.VideoCapture:
+def enumerate_directshow_devices() -> list[CameraDevice]:
+    devices = read_directshow_devices()
+    if len({device.id for device in devices}) != len(devices):
+        raise RuntimeError("DirectShow returned duplicate stable device IDs.")
+    return devices
+
+
+GOPRO_WEBCAM_MONIKER = r"@device:sw:{860BB310-5D01-11D0-BD3B-00A0C911CE86}\{FDB60968-EC75-4CF9-BC63-7A2C7FFBF210}"
+
+
+def is_stable_camera_id(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith(("dshow:", "gopro-usb:"))
+
+
+def discover_station_devices() -> list[CameraDevice]:
+    try:
+        directshow = enumerate_directshow_devices()
+    except (OSError, RuntimeError, ValueError, comtypes.COMError):
+        logger.exception("DirectShow discovery failed")
+        directshow = []
+    try:
+        adapters = gopro_usb.discover()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logger.exception("GoPro NCM discovery failed")
+        return directshow
+    devices = []
+    for camera in adapters:
+        try:
+            info = camera.identity()
+            serial = info["serial_number"]
+            devices.append(CameraDevice(f"gopro-usb:{serial}", f"GoPro {info['model_name']} — {serial}", None, usb=camera))
+        except (OSError, RuntimeError, ValueError, KeyError, http.client.HTTPException) as exc:
+            logger.warning("Cannot identify GoPro at %s: %s", camera.ip, exc)
+            devices.append(CameraDevice(f"unverified-usb:{camera.index}", "Unreachable GoPro USB adapter",
+                                        None, usb=camera, discovery_error=str(exc)))
+    if any(not device.discovery_error for device in devices):
+        def is_gopro_filter(device: CameraDevice) -> bool:
+            moniker = (device.moniker_fallback or "").casefold()
+            return moniker == GOPRO_WEBCAM_MONIKER.casefold() or (
+                moniker.startswith("@device:sw:") and device.display_name.casefold() == "gopro webcam"
+            )
+
+        directshow = [device for device in directshow if not is_gopro_filter(device)]
+    return directshow + devices
+
+
+def open_device(device: CameraDevice, stop_event: threading.Event | None = None) -> cv2.VideoCapture | gopro_usb.GoProCapture:
+    if device.usb is not None:
+        source = gopro_usb.GoProCapture(device.usb, device.id.removeprefix("gopro-usb:"))
+        source.open(stop_event)
+        return source
     capture = cv2.VideoCapture(device.backend_index, cv2.CAP_DSHOW)
     if capture.isOpened():
         logger.info(
@@ -188,14 +239,14 @@ class CaptureStream:
     def __init__(
         self,
         device: CameraDevice,
-        capture_factory: Callable[[CameraDevice], Any] = open_device,
+        capture_factory: Callable[[CameraDevice], Any] | None = None,
         on_idle: Callable[[CaptureStream], None] | None = None,
     ) -> None:
         self.device = device
-        self._capture_factory = capture_factory
         self._on_idle = on_idle
         self._condition = threading.Condition()
         self._stop_event = threading.Event()
+        self._capture_factory = capture_factory or (lambda device: open_device(device, self._stop_event))
         self._thread: threading.Thread | None = None
         self._latest_frame: CameraFrame | None = None
         self._frame_sequence = 0
@@ -206,6 +257,7 @@ class CaptureStream:
         self._preview_subscribers = 0
         self._recorders: set[FrameSubscription] = set()
         self._dropped_recorder_frames = 0
+        self.error: str | None = None
 
     @property
     def status(self) -> str:
@@ -235,6 +287,10 @@ class CaptureStream:
     def latest_frame(self) -> CameraFrame | None:
         with self._condition:
             return self._latest_frame
+
+    @property
+    def dropped_recorder_frames(self) -> int:
+        return self._dropped_recorder_frames
 
     def start(self) -> None:
         if self._thread is not None:
@@ -307,7 +363,8 @@ class CaptureStream:
                                 )
                         except queue.Empty:
                             pass
-        except cv2.error:
+        except (cv2.error, RuntimeError, OSError, ValueError, KeyError, http.client.HTTPException) as exc:
+            self.error = str(exc)
             self._set_status("unavailable" if not opened else "disconnected")
             logger.exception(
                 "event=camera_capture_error camera_id=%s display_name=%r backend_index=%s",
@@ -399,7 +456,7 @@ class CaptureStream:
             self._condition.notify_all()
         thread = self._thread
         if thread is not None and thread.is_alive():
-            thread.join(timeout=10)
+            thread.join(timeout=None if self.device.usb else 10)
             if thread.is_alive():
                 logger.error(
                     "event=camera_capture_stop_timeout camera_id=%s display_name=%r backend_index=%s",
@@ -413,12 +470,13 @@ class StationCameraManager:
     def __init__(
         self,
         *,
-        enumerate_devices: Callable[[], list[CameraDevice]] = enumerate_directshow_devices,
-        capture_factory: Callable[[CameraDevice], Any] = open_device,
+        enumerate_devices: Callable[[], list[CameraDevice]] = discover_station_devices,
+        capture_factory: Callable[[CameraDevice], Any] | None = None,
     ) -> None:
         self._enumerate_devices = enumerate_devices
         self._capture_factory = capture_factory
         self._guard = threading.RLock()
+        self._scan_guard = threading.Lock()
         self._inventory: dict[str, CameraDevice] = {}
         self._known_devices: dict[str, CameraDevice] = {}
         self._streams: dict[str, CaptureStream] = {}
@@ -461,6 +519,10 @@ class StationCameraManager:
             stream.stop()
 
     def rescan(self, reason: str = "explicit") -> list[dict[str, Any]]:
+        with self._scan_guard:
+            return self._rescan(reason)
+
+    def _rescan(self, reason: str) -> list[dict[str, Any]]:
         logger.info("event=camera_rescan reason=%s", reason)
         devices = self._enumerate_devices()
         refreshed = {device.id: device for device in devices}
@@ -486,7 +548,8 @@ class StationCameraManager:
                     streams_to_stop.append(stream)
                 elif (
                     device is None
-                    or device.backend_index != stream.device.backend_index
+                    or (device.usb and stream.device.usb and
+                        (device.usb.host, device.usb.ip) != (stream.device.usb.host, stream.device.usb.ip))
                     or not stream.is_running
                     or stream.status in {"disconnected", "unavailable", "stopped"}
                 ):
@@ -521,6 +584,9 @@ class StationCameraManager:
                     previous = self._known_devices.get(camera_id)
                     if previous is not None:
                         devices[camera_id] = previous
+                    elif camera_id.startswith("gopro-usb:"):
+                        serial = camera_id.removeprefix("gopro-usb:")
+                        devices[camera_id] = CameraDevice(camera_id, f"GoPro {serial}", None)
 
             result: list[dict[str, Any]] = []
             for camera_id, device in devices.items():
@@ -529,6 +595,9 @@ class StationCameraManager:
                 if camera_id not in self._inventory:
                     connected = False
                     availability = "disconnected"
+                elif device.discovery_error:
+                    connected = False
+                    availability = "unavailable"
                 elif stream is None:
                     connected = True
                     availability = "detected"
@@ -544,6 +613,12 @@ class StationCameraManager:
                     "fps": fps,
                     "connected": connected,
                     "availability": availability,
+                    "present": camera_id in self._inventory and device.discovery_error is None,
+                    "source_type": "gopro-usb" if device.usb or camera_id.startswith("gopro-usb:") else "directshow",
+                    "source_error": device.discovery_error or (stream.error if stream else None),
+                    "usb": asdict(device.usb) if device.usb else None,
+                    "frames": stream.latest_frame.sequence if stream and stream.latest_frame else 0,
+                    "recorder_queue_drops": stream.dropped_recorder_frames if stream else 0,
                 })
             return result
 
@@ -559,6 +634,8 @@ class StationCameraManager:
             old_ids = self._configured_ids(self._config)
             new_ids = {camera_id for camera_id in (side_camera_id, rear_camera_id) if camera_id is not None}
             for camera_id in new_ids:
+                if not is_stable_camera_id(camera_id):
+                    raise KeyError(camera_id)
                 if camera_id not in self._inventory and camera_id not in old_ids:
                     raise KeyError(camera_id)
 
@@ -591,6 +668,8 @@ class StationCameraManager:
             device = self._inventory.get(camera_id)
             if device is None:
                 raise KeyError(camera_id)
+            if device.discovery_error:
+                raise RuntimeError(device.discovery_error)
             stream = self._streams.get(camera_id)
             if stream is None:
                 stream = self._start_stream_locked(device)
@@ -598,10 +677,10 @@ class StationCameraManager:
                 raise RuntimeError("Camera is unavailable. Use Rescan Cameras to retry it.")
             stream.add_preview_subscriber()
 
-        frame = stream.wait_for_frame()
+        frame = stream.wait_for_frame(timeout=50 if device.usb else FRAME_WAIT_SECONDS)
         if frame is None:
             self.detach_preview(camera_id, stream)
-            raise RuntimeError("Camera is unavailable or did not provide a frame.")
+            raise RuntimeError(stream.error or "Camera is unavailable or did not provide a frame.")
         return stream
 
     def detach_preview(self, camera_id: str, stream: CaptureStream) -> None:
@@ -627,7 +706,7 @@ class StationCameraManager:
             return self._streams.get(camera_id)
 
     def shutdown(self) -> None:
-        with self._guard:
+        with self._scan_guard, self._guard:
             streams = list(self._streams.values())
             self._streams.clear()
             self._started = False

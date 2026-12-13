@@ -35,6 +35,7 @@ station-service/auth.sqlite3*
 *.sqlite*-wal
 *.sqlite*-shm
 station-service/camera_*.jpg
+station-service/gopro-bench-results/
 
 # React / Vite
 **/node_modules/

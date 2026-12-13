@@ -16,7 +16,7 @@ import cv2
 
 from analysis_status_store import write_status
 from recording import CameraRecorder
-from station_cameras import FrameSubscription, station_camera_manager
+from station_cameras import is_stable_camera_id, FrameSubscription, station_camera_manager
 
 SESSIONS_DIR = Path(__file__).resolve().parent / "sessions"
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ class SessionManager:
 
             ids: set[str] = set()
             for role, camera_id in configured:
-                if not isinstance(camera_id, str) or not camera_id.startswith("dshow:"):
+                if not is_stable_camera_id(camera_id):
                     raise SessionError(
                         409,
                         f"The saved {role.title()} camera assignment uses a legacy index and needs attention. Reassign it on the Cameras page.",

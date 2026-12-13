@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
 from sqlalchemy import select
 
@@ -24,7 +24,7 @@ from session_access import AccessibleSession
 from session_catalog import list_sessions, plot_path, session_detail
 from session_analysis_data import AnalysisDataError, metric_time_series, saved_video_frame
 from session_manager import SessionError, session_manager
-from station_cameras import station_camera_manager
+from station_cameras import is_stable_camera_id, station_camera_manager
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,14 @@ def get_cameras(_identity: StationUser) -> dict[str, list[dict[str, Any]]]:
     return {"cameras": camera_inventory()}
 
 
+@app.get("/cameras/diagnostics", response_class=PlainTextResponse)
+def get_camera_diagnostics(_identity: StationUser) -> str:
+    from camera_diagnostics import diagnostic_report
+
+    report, _ = diagnostic_report(station_camera_manager)
+    return report
+
+
 @app.get("/cameras/{camera_id}/preview")
 async def get_camera_preview(camera_id: str, request: Request, _identity: StationUser):
     return await stream_camera_preview(camera_id, request)
@@ -98,11 +106,11 @@ def get_camera_config(_identity: StationUser) -> dict[str, Any]:
     config["needs_attention"] = {
         "side": (
             side_camera_id is not None
-            and (not isinstance(side_camera_id, str) or not side_camera_id.startswith("dshow:"))
+            and not is_stable_camera_id(side_camera_id)
         ) or duplicate_assignment,
         "rear": (
             rear_camera_id is not None
-            and (not isinstance(rear_camera_id, str) or not rear_camera_id.startswith("dshow:"))
+            and not is_stable_camera_id(rear_camera_id)
         ) or duplicate_assignment,
     }
     return config

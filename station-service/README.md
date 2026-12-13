@@ -72,15 +72,73 @@ Deploy the web app and API over HTTPS on the same site. Browser login sets a hos
 
 In **Cameras**, rescan after connecting devices, assign distinct Side and Rear devices, then save. The manager uses stable device IDs; reassign old numeric indices in this screen. Preview and recording subscribe to station-owned streams. Leaving a preview releases its subscription while configured cameras stay open.
 
-On the lab workstation, GoPro Webcam uses a USB NCM network adapter. A Public network profile can leave the local GoPro firewall rule for Private networks inactive. Inspect the adapter, its profile and effective firewall rules in PowerShell:
+| Source | Identity saved for each role | How frames reach the station |
+| --- | --- | --- |
+| Brio and other Windows webcams | `dshow:<hash>` | OpenCV opens the enumerated DirectShow device |
+| HERO13 Black over USB | `gopro-usb:<full camera serial>` | Source-bound Open GoPro HTTP control, UDP MPEG-TS and one FFmpeg decoder per camera |
+
+For direct HERO13 capture, install FFmpeg on the backend process's PATH and connect each powered camera over its own active GoPro NCM interface. The station verifies the full serial returned by the camera before starting its feed. It requests a separate UDP receiver on each host interface (first available station port in 18554–18809) and accepts packets only from the paired camera's IP. The decoder currently supplies 640 × 360 BGR frames at nominally 30 FPS, matching the tested bench format. Preview clients and MP4 recorders subscribe to that same capture. USB streams work without the GoPro Webcam desktop utility. Close competing feeds if the camera reports it is in use, then rescan.
+
+**Existing assignments.** Ordinary DirectShow assignments retain their IDs. The former GoPro virtual webcam identifies a software filter and has no physical serial. Select the intended serial for each affected role once and save. The station suppresses that specific filter when it discovers a verified direct HERO13. Adapter numbering, MAC and host address are discovery metadata. Reconnect a camera and rescan to restore its saved role by serial.
+
+If an NCM link drops midstream, the camera can keep sending after Windows restores the link. On rescan, the running backend can resume its interrupted feed by verifying the full serial and decoding fresh packets from its previous sender IP and port at the original host IP and port. An unfamiliar active feed produces a contention error. After a backend crash, release a lingering Webcam feed before rescanning. Normal shutdown stops the configured streams, closes their UDP ports and exits their decoders.
+
+From the station-service virtual environment, run `python -m camera_diagnostics` to list every UsbNcm adapter and profile, every DirectShow capture entry in enumeration order, and the saved camera roles. The CLI runs fresh discovery without opening streams. To compare Windows with the running station's cached inventory and stream states, open `GET /cameras/diagnostics` on the backend in a signed-in station browser. Either diagnostic can run while recording. For an independent DirectShow listing, run `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` if FFmpeg is installed. Its alternative names identify DirectShow monikers. The diagnostic reads the actual `DevicePath` property separately.
+
+The station hashes the case-folded DirectShow `DevicePath`, falling back to the moniker display name when a virtual camera omits the path. A software moniker identifies the virtual filter. The camera supplying frames to that filter can change while the station ID stays the same. Identically named filters with distinct IDs can be assigned independently.
+
+### Lab workstation findings
+
+Windows Plug and Play identified two HERO13 Black cameras. With GoPro Webcam 1.2.2.867 running, UsbNcm interface 19 was Up/Public and interface 11 was Disconnected with no active profile. FFmpeg, the DirectShow property bags and station enumeration agreed on this video-input inventory.
+
+| Index | FriendlyName | DevicePath | Software moniker when DevicePath is absent |
+| --- | --- | --- | --- |
+| 0 | Brio 101 | `\\?\usb#vid_046d&pid_094d&mi_00#7&999d3e9&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global` | |
+| 1 | AMD Privacy View camera | Absent | `@device:sw:{860BB310-5D01-11D0-BD3B-00A0C911CE86}\{99621C9D-7C66-4B70-86D1-E0CE7A8D7463}` |
+| 2 | OBS Virtual Camera | Absent | `@device:sw:{860BB310-5D01-11D0-BD3B-00A0C911CE86}\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}` |
+| 3 | GoPro Webcam | Absent | `@device:sw:{860BB310-5D01-11D0-BD3B-00A0C911CE86}\{FDB60968-EC75-4CF9-BC63-7A2C7FFBF210}` |
+
+The lab subsequently confirmed that with both links Up, Windows still exposed one GoPro virtual camera and the station discovered one GoPro. The direct USB bench test below addresses both physical cameras separately.
+
+### USB network profiles
+
+Check every adapter in the diagnostic. At inspection the Public profile had a default inbound action of Block, with inbound exceptions and local firewall rules enabled. The active policy store contained an enabled inbound GoPro Webcam allow rule on both Private and Public. Policy can differ between lab deployments. Only where institutional IT permits Private classification for the GoPro USB links, run the following in an authorized PowerShell session. The vendor ID limits the change to the lab's GoPro hardware.
 
 ```powershell
-Get-NetAdapter | Select-Object Name, InterfaceDescription, InterfaceIndex, Status
-Get-NetConnectionProfile | Select-Object InterfaceAlias, InterfaceIndex, NetworkCategory
+$goPros = Get-NetAdapter | Where-Object {
+    $_.InterfaceDescription -like '*UsbNcm*' -and $_.Status -eq 'Up' -and
+    $_.PnPDeviceID -like 'USB\VID_2672&*'
+}
+foreach ($goPro in $goPros) {
+    Get-NetConnectionProfile -InterfaceIndex $goPro.ifIndex |
+        Where-Object NetworkCategory -eq 'Public' |
+        Set-NetConnectionProfile -NetworkCategory Private
+}
 Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName '*GoPro*' | Select-Object DisplayName, Enabled, Profile, Direction, Action
 ```
 
-Match the USB adapter by interface index. Where institutional IT permits, classifying that specific adapter as Private allows its enabled Private-profile rule to apply. Ask IT to confirm the effective policy on managed machines. After the webcam utility reports a feed, rescan in Cameras and check the saved assignment.
+Recheck every interface after reconnecting either camera. The Python station process receives inbound UDP on the GoPro interfaces. An allow rule for the GoPro desktop utility alone does not grant that access to the station. If control succeeds but video times out, check the effective policy for the station process and its UDP ports with lab IT.
+
+### Two-camera validation
+
+With both NCM links Up, the station inventory should contain two serial-labeled HERO13s even when DirectShow lists a single virtual GoPro. Point the cameras at different scenes, assign Side and Rear, and verify simultaneous previews before and after navigation and rescan. Record a short session and play both output files to confirm their views. Unplug one GoPro and rescan. The other should retain its ID, assignment and feed. Reconnect, rescan and repeat the preview and recording checks.
+
+### Standalone HERO13 USB bench test
+
+From `station-service` on Windows, use the existing Python environment with OpenCV and NumPy, and an FFmpeg executable on PATH. Point the two cameras at visibly different subjects.
+
+```powershell
+.\.venv\Scripts\python.exe -m open_gopro_dual_test --discover-only
+.\.venv\Scripts\python.exe -m open_gopro_dual_test --preview --output gopro-bench-results
+```
+
+Discovery reads the active GoPro NCM interfaces and queries `/gopro/camera/info` and `/gopro/camera/state` over HTTP port 8080, binding requests to each adapter's host IPv4 address. For serial suffix `xyz`, GoPro's wired address is `172.2x.1yz.51`. The tool verifies that mapping against the returned **full serial** before issuing stream commands. GoPro's SDK also supports discovery via `_gopro-web._tcp.local.`. [GoPro wired SDK](https://github.com/gopro/OpenGoPro/blob/main/demos/python/sdk_wireless_camera_control/open_gopro/gopro_wired.py)
+
+GoPro supports USB Webcam mode over UDP MPEG-TS and RTSP. On the lab's HERO13 firmware, the tested RTSP request with a resolution override returned an invalid-parameter error. The verified path follows GoPro's multi-webcam example: release wired remote-control mode, bind a UDP receiver per adapter, and send `/gopro/webcam/start?port=<host-port>` to each camera. Each receiver forwards packets only from its paired camera IP to its own FFmpeg decoder. Both cameras use the Open GoPro HTTP API directly, independent of the desktop utility. [Official multi-webcam demo](https://github.com/gopro/OpenGoPro/tree/main/demos/python/multi_webcam) · [GoPro streaming protocols](https://gopro.github.io/OpenGoPro/docs/faq/)
+
+The full test starts A, starts B, checks five seconds of simultaneous decoded frames, stops A, checks five seconds of B alone, restarts A, rechecks both serials and observes both streams for five more seconds. It releases both test streams on exit. Use `--release-active FULL_SERIAL` only when an existing Webcam feed on that camera is available for the test. Omit `--preview` for a headless run.
+
+Each run writes a new directory with serial-labeled JPEGs, FFmpeg logs and `report.json`. The report records receiver endpoints, frame counts, a difference measurement on unlabeled images, B's longest decoded-frame gap, restart identities, and final Webcam statuses. State 0 means Off, 1 means Idle and 2 means high-power Webcam streaming. These measurements validate host-side capture for the bench interval. [GoPro Webcam status definitions](https://gopro.github.io/OpenGoPro/python_sdk/api.html)
 
 ## Session files
 

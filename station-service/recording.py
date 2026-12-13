@@ -22,7 +22,7 @@ class CameraRecorder:
         role: str,
         camera_id: str,
         display_name: str,
-        backend_index: int,
+        backend_index: int | None,
         subscription: FrameSubscription,
         writer: cv2.VideoWriter,
         timestamp_file: Any,

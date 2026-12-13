@@ -4,11 +4,13 @@ import threading
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
+import camera_diagnostics
 import station_cameras
 from station_cameras import CameraDevice, StationCameraManager, _stable_device_id
 import session_manager as session_manager_module
@@ -89,6 +91,26 @@ class StationCameraManagerTests(unittest.TestCase):
         self.assertEqual(self.first.display_name, self.second.display_name)
         self.assertNotEqual(self.first.id, self.second.id)
 
+    def test_diagnostics_distinguish_raw_discovery_from_cached_registry(self) -> None:
+        self.devices.pop()
+        self.manager.rescan()
+        scanned = self.enumeration_count
+        raw = [
+            replace(self.first, device_path="device-path-1"),
+            replace(self.second, device_path="device-path-2"),
+        ]
+        with patch.object(camera_diagnostics, "usb_ncm_adapters", return_value=[]), \
+             patch.object(camera_diagnostics, "read_directshow_devices", return_value=raw):
+            report, complete = camera_diagnostics.diagnostic_report(self.manager)
+        self.assertTrue(complete)
+        self.assertIn("DirectShow GoPro capture devices: 2", report)
+        self.assertIn("Station-discovered GoPros: 1", report)
+        for device in raw:
+            self.assertIn(f"DevicePath: {device.device_path}", report)
+            self.assertIn(f"Stable ID: {device.id}", report)
+        self.assertEqual(self.enumeration_count, scanned)
+        self.assertFalse(self.captures)
+
     def test_directshow_enumeration_initializes_and_cleans_up_com(self) -> None:
         with patch.object(station_cameras.platform, "system", return_value="Windows"), \
              patch.object(station_cameras.comtypes, "CoInitialize") as initialize, \
@@ -143,6 +165,41 @@ class StationCameraManagerTests(unittest.TestCase):
 
         self.assertIs(self.manager.stream_for(self.first.id), stream)
         self.assertFalse(capture.released.is_set())
+
+    def test_reorder_removal_and_reconnect_preserve_roles_and_owned_streams(self) -> None:
+        self.manager.set_assignments(self.first.id, self.second.id)
+        side = self.manager.attach_preview(self.first.id)
+        rear = self.manager.attach_preview(self.second.id)
+        self.assertIsNot(side, rear)
+        side_recording = self.manager.attach_recorder(self.first.id, "side")
+        rear_recording = self.manager.attach_recorder(self.second.id, "rear")
+        self.addCleanup(side_recording.close)
+        self.addCleanup(rear_recording.close)
+
+        self.devices = [replace(self.second, backend_index=0), replace(self.first, backend_index=1)]
+        rows = self.manager.rescan()
+        self.assertEqual([(r["id"], r["backend_index"]) for r in rows], [(self.second.id, 0), (self.first.id, 1)])
+        self.assertIs(self.manager.stream_for(self.first.id), side_recording.stream)
+        self.assertIs(self.manager.stream_for(self.second.id), rear_recording.stream)
+        self.assertIs(side_recording.stream, side)
+        self.assertIs(rear_recording.stream, rear)
+        self.assertEqual(len(self.captures), 2)
+        self.assertFalse(any(capture.released.is_set() for capture in self.captures))
+
+        self.devices.pop()
+        rows = {row["id"]: row for row in self.manager.rescan()}
+        self.assertEqual(rows[self.first.id]["availability"], "disconnected")
+        self.assertIs(self.manager.stream_for(self.second.id), rear)
+        self.assertIsNone(self.manager.stream_for(self.first.id))
+        self.devices.append(replace(self.first, backend_index=1))
+        self.manager.rescan()
+        reconnected = self.manager.stream_for(self.first.id)
+        self.assertIsNotNone(reconnected.wait_for_frame(timeout=1))
+        self.assertIsNot(reconnected, side)
+        self.assertEqual(reconnected.device.backend_index, 1)
+        self.assertIs(self.manager.stream_for(self.second.id), rear)
+        self.assertEqual(len(self.captures), 3)
+        self.assertEqual(self.manager.get_camera_config(), {"side_camera_id": self.first.id, "rear_camera_id": self.second.id})
 
     def test_recorder_attaches_to_the_exact_configured_camera(self) -> None:
         self.manager.set_assignments(self.first.id, self.second.id)

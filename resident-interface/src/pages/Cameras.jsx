@@ -25,6 +25,8 @@ function mergeCameraInventory(previousCameras, availableCameras) {
     .map((camera) => ({
       ...camera,
       connected: false,
+      present: false,
+      source_error: null,
       availability: 'disconnected',
       width: null,
       height: null,
@@ -44,6 +46,7 @@ function CameraCard({
   fps,
   isLoading,
   cameraDetected,
+  sourceError,
   emptyMessage,
 }) {
   const [previewFailed, setPreviewFailed] = useState(false)
@@ -75,7 +78,7 @@ function CameraCard({
         ) : typeof value === 'number' ? (
           <span>Legacy camera index needs reassignment to a stable physical device.</span>
         ) : !cameraDetected ? (
-          <span>Selected camera is disconnected or unavailable. Reconnect it and rescan cameras.</span>
+          <span>{sourceError || 'Selected camera is disconnected or unavailable. Reconnect it and rescan cameras.'}</span>
         ) : (
           <CameraPreview
             key={value}
@@ -101,7 +104,7 @@ function CameraCard({
             <option value={String(value)}>Legacy camera index {value} — reassign required</option>
           ) : null}
           {options.map((camera) => (
-            <option key={camera.id} value={camera.id}>
+            <option key={camera.id} value={camera.id} disabled={camera.disabled}>
               {camera.label}
             </option>
           ))}
@@ -163,13 +166,14 @@ export default function Cameras() {
     return counts
   }, {})
   const duplicateIndexes = {}
-  const cameraOptions = cameras.map((camera) => {
+  const cameraOptions = cameras.filter((c) => c.connected || c.source_error || [sideCameraId, rearCameraId].includes(c.id)).map((camera) => {
     duplicateIndexes[camera.display_name] = (duplicateIndexes[camera.display_name] || 0) + 1
     const name = camera.display_name || `Camera ${camera.backend_index ?? '?'}`
     const duplicateLabel = duplicateNames[name] > 1 ? ` (${duplicateIndexes[name]})` : ''
     return {
       id: camera.id,
-      label: `${name}${duplicateLabel} — ${camera.connected ? camera.availability : 'disconnected'}${camera.width ? ` — ${camera.width} × ${camera.height} @ ${camera.fps ? `${camera.fps} fps` : 'fps n/a'}` : ''}`,
+      disabled: !camera.connected && !camera.present,
+      label: `${name}${duplicateLabel} — ${camera.source_error || (camera.connected ? camera.availability : 'disconnected')}${camera.width ? ` — ${camera.width} × ${camera.height} @ ${camera.fps ? `${camera.fps} fps` : 'fps n/a'}` : ''}`,
     }
   })
 
@@ -389,6 +393,7 @@ export default function Cameras() {
           resolution={sideResolution}
           fps={sideFps}
           isLoading={isScanning}
+          sourceError={sideCamera?.source_error}
           cameraDetected={Boolean(sideCamera?.connected)}
           emptyMessage={cameras.length === 0 ? 'No camera available for this view.' : ''}
         />
@@ -406,6 +411,7 @@ export default function Cameras() {
           resolution={rearResolution}
           fps={rearFps}
           isLoading={isScanning}
+          sourceError={rearCamera?.source_error}
           cameraDetected={Boolean(rearCamera?.connected)}
           emptyMessage={cameras.length === 0 ? 'No camera available for this view.' : ''}
         />

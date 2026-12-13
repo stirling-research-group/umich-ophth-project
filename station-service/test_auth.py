@@ -256,6 +256,7 @@ class AuthTests(unittest.TestCase):
             ("GET", "/sessions/saved/analysis/side/plots/neck.png"),
             ("POST", "/sessions/saved/analysis/side/retry"), ("POST", "/sessions/saved/analyze"),
             ("POST", "/sessions/start"), ("POST", "/sessions/stop"), ("GET", "/cameras"),
+            ("GET", "/cameras/diagnostics"),
         )
         for method, path in endpoints:
             with self.subTest(path=path):
@@ -283,6 +284,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(resident.get("/sessions/session-b").status_code, 404)
         self.assertEqual(resident.get("/sessions/session-a/analysis/frame?view=side&frame=0").status_code, 403)
         self.assertEqual(resident.get("/cameras").status_code, 403)
+        self.assertEqual(resident.get("/cameras/diagnostics").status_code, 403)
         self.assertEqual(resident.post("/sessions/start", json={"session_label": "test"}).status_code, 403)
         self.assertEqual(resident.post("/auth/logout").status_code, 204)
         self.assertEqual(resident.get("/sessions").status_code, 401)
