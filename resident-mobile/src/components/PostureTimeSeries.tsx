@@ -1,6 +1,6 @@
 import { line } from 'd3-shape';
-import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Path, Rect, Text as ChartText } from 'react-native-svg';
 
 import { categoryBands, categoryColor, formatTime, nearestPointIndex } from '../analysis/model';
@@ -14,6 +14,13 @@ const channels = {
   left_value: { label: 'Left shoulder', color: '#9A4717' },
   value: { label: 'Measurement', color: '#255E83' },
 };
+
+// Axis titles match the desktop Session Analysis chart.
+export function axisLabel(summary: PostureSummary) {
+  if (summary.metric === 'shoulder_hiking') return 'Shoulder elevation (% of hip width)';
+  if (summary.metric === 'neck_flexion_extension') return 'Neck flexion / extension (°)';
+  return 'Change from neutral (°)';
+}
 
 export function PostureTimeSeries({ points, summary, selectedIndex, onSelect }: {
   points: TimePoint[];
@@ -41,11 +48,19 @@ export function PostureTimeSeries({ points, summary, selectedIndex, onSelect }: 
   const duration = end > start ? end - start : 1;
   const x = (time: number) => margin.left + (time - start) / duration * plotWidth;
   const y = (value: number) => margin.top + (data.maximum - value) / (data.maximum - data.minimum) * plotHeight;
-  const selectAt = (offset: number) => {
+  const selectAt = useCallback((offset: number) => {
     const fraction = Math.max(0, Math.min(1, (offset - margin.left) / plotWidth));
     const index = nearestPointIndex(points, start + fraction * duration);
     if (index >= 0) onSelect(index);
-  };
+  }, [duration, onSelect, plotWidth, points, start]);
+  // Horizontal drags scrub through points; vertical drags still scroll the page.
+  // The responder view fills the plot, so locationX is the offset within the chart.
+  const scrub = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+    onPanResponderGrant: (event) => selectAt(event.nativeEvent.locationX),
+    onPanResponderMove: (event) => selectAt(event.nativeEvent.locationX),
+    onPanResponderTerminationRequest: () => false,
+  }), [selectAt]);
   const selected = points[selectedIndex];
   const xTicks = end > start ? [start, start + duration / 2, end] : [start];
   const yTicks = [data.minimum, (data.minimum + data.maximum) / 2, data.maximum];
@@ -53,10 +68,10 @@ export function PostureTimeSeries({ points, summary, selectedIndex, onSelect }: 
   return (
     <View style={[common.card, styles.card]}>
       <Text accessibilityRole='header' style={common.sectionTitle}>Posture over time</Text>
-      <Text style={common.secondary}>{summary.unit === 'degrees' ? 'Measurement (°)' : summary.unit}</Text>
+      <Text style={common.secondary}>{axisLabel(summary)}</Text>
       <View style={styles.plot} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} testID='time-series-layout'>
         {width > margin.left + margin.right && (
-          <>
+          <View style={StyleSheet.absoluteFill} {...scrub.panHandlers}>
             <Svg width={width} height={height} pointerEvents='none' accessible={false} importantForAccessibility='no-hide-descendants'>
               {data.bands.map((band) => {
                 const category = summary.category_distribution.find((entry) => entry.key === band.key);
@@ -93,7 +108,7 @@ export function PostureTimeSeries({ points, summary, selectedIndex, onSelect }: 
               style={StyleSheet.absoluteFill}
               accessibilityRole='adjustable'
               accessibilityLabel='Posture time series'
-              accessibilityHint='Tap the chart to select the nearest recorded point. Swipe up or down to move between points with a screen reader.'
+              accessibilityHint='Tap or drag across the chart to select the nearest recorded point. Swipe up or down to move between points with a screen reader.'
               accessibilityValue={{ text: selected ? formatTime(selected.time_seconds) : 'No point selected' }}
               accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
               onAccessibilityAction={(event) => {
@@ -102,7 +117,7 @@ export function PostureTimeSeries({ points, summary, selectedIndex, onSelect }: 
               }}
               onPress={(event) => selectAt(event.nativeEvent.locationX)}
             />
-          </>
+          </View>
         )}
       </View>
       {shoulder && <View style={styles.seriesLegend}>
@@ -114,7 +129,7 @@ export function PostureTimeSeries({ points, summary, selectedIndex, onSelect }: 
         ))}
       </View>}
       {selected && <Text style={[common.body, common.number]}>Selected at {formatTime(selected.time_seconds)}</Text>}
-      <Text style={common.secondary}>Shading follows the category colors below. Tap the chart to inspect a point.</Text>
+      <Text style={common.secondary}>Shading follows the category colors below. Tap or drag across the chart to inspect a point.</Text>
     </View>
   );
 }

@@ -9,6 +9,7 @@ const statuses = {
   pending: { label: 'Pending', background: colors.focus, color: colors.navy },
   processing: { label: 'Processing', background: colors.amberSoft, color: colors.amber },
   failed: { label: 'Analysis needs attention', background: colors.redSoft, color: colors.red },
+  unknown: { label: 'Status unavailable', background: colors.softLine, color: colors.muted },
 };
 
 export function StatusBadge({ status }: { status: AnalysisStatus }) {

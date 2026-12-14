@@ -63,7 +63,7 @@ export function SelectedPointCard({ sessionId, summary, point, reviewMediaAvaila
           </View>
           {reviewMediaAvailable === true ? (
             <RecordedFrame key={point.frame} sessionId={sessionId} view={summary.view} point={point} />
-          ) : <Text style={common.secondary}>Recorded frame unavailable on mobile for this session.</Text>}
+          ) : <Text style={common.secondary}>Recorded frame is unavailable remotely for this session.</Text>}
         </>
       ) : <Text style={common.secondary}>Select a point on the chart to see its measurement and category.</Text>}
     </View>

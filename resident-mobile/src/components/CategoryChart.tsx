@@ -38,7 +38,15 @@ export function Legend({ slices }: { slices: Slice[] }) {
   );
 }
 
+const breakdownTitles: Record<PostureSummary['metric'], { title: string; note: string }> = {
+  neck_flexion_extension: { title: 'RULA neck posture categories', note: 'Share of assessed time in each RULA band.' },
+  forward_trunk_lean: { title: 'RULA trunk posture categories', note: 'Share of assessed time in each RULA band.' },
+  lateral_trunk_lean: { title: 'Side-bending adjustment', note: 'RULA defines a +1 adjustment, not separate score levels.' },
+  shoulder_hiking: { title: 'Shoulder hiking classification', note: 'Detected states, not RULA score levels.' },
+};
+
 export function CategoryChart({ summary }: { summary: PostureSummary }) {
+  const heading = breakdownTitles[summary.metric];
   const slices = summary.category_distribution.map((category) => ({
     label: categoryLabel(category),
     percent: category.percent_of_valid_time,
@@ -47,7 +55,8 @@ export function CategoryChart({ summary }: { summary: PostureSummary }) {
 
   return (
     <View style={[common.card, styles.card]}>
-      <Text accessibilityRole='header' style={common.sectionTitle}>RULA category breakdown</Text>
+      <Text accessibilityRole='header' style={common.sectionTitle}>{heading.title}</Text>
+      <Text style={common.secondary}>{heading.note}</Text>
       {slices.length ? (
         <>
           <View style={styles.chart}><Donut size={116} slices={slices} /></View>

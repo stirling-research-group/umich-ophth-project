@@ -2,7 +2,9 @@ export type Identity = { id: string; email: string; role: 'resident' | 'admin' }
 export type TokenResponse = { access_token: string; token_type: 'bearer'; expires_in: number };
 
 export type View = 'side' | 'rear';
-export type AnalysisStatus = 'pending' | 'processing' | 'failed' | 'complete';
+export type AnalysisStatus = 'pending' | 'processing' | 'failed' | 'complete' | 'unknown';
+// Recording state from the station's session catalog.
+export type RecordingStatus = 'recording' | 'completed' | 'completed_with_errors' | 'interrupted' | 'unknown';
 export type AnalysisState = { status: AnalysisStatus; stage?: string | null };
 
 export type SessionListItem = {
@@ -15,6 +17,10 @@ export type SessionListItem = {
   owner_user_id: string | null;
   owner_email?: string | null;
   resident_or_study_id: string | null;
+  status?: RecordingStatus;
+  completed_at?: string | null;
+  local_files_available?: boolean;
+  review_media_available?: boolean;
 };
 
 export type MetricKey = 'neck_flexion_extension' | 'shoulder_hiking' | 'forward_trunk_lean' | 'lateral_trunk_lean';
@@ -59,6 +65,9 @@ export type SessionDetail = {
     created_at?: string;
     owner_user_id?: string;
   };
+  session_label?: string | null;
+  status?: RecordingStatus;
+  owner_email?: string | null;
   analysis_status: AnalysisState;
   available_views: View[];
   posture_summaries: PostureSummary[];

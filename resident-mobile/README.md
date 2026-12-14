@@ -30,26 +30,82 @@ Expo's `--lan` starts Metro, which delivers the app to the phone. The station AP
 
 On a physical phone, `127.0.0.1` refers to the phone itself. For LAN development, use a reachable workstation address or DNS name covered by the trusted HTTPS certificate.
 
-1. Connect the phone and workstation to the same permitted network. Use a DNS name that resolves to the station or its HTTPS reverse proxy from the phone. Use a TLS certificate for that name that the device and app trust.
-2. Run the station API behind the HTTPS proxy, or serve TLS directly from Uvicorn. For direct TLS, run the following from `station-service/` after configuring the three environment variables with your LAN bind address and PEM file paths.
+Run `ipconfig` on the lab PC and read the IPv4 address of the Wi-Fi or Ethernet adapter connected to the phone's network. The GoPro UsbNcm adapters are separate camera links. From the activated station-service environment, the following command listens on all IPv4 interfaces for a connectivity check or as the upstream for a local HTTPS proxy.
+
+```powershell
+python -m uvicorn app:app --host 0.0.0.0 --port 8000
+```
+
+For a connectivity check, open `http://<lab-PC-LAN-IPv4>:8000/health` on the phone. For sign-in, set `EXPO_PUBLIC_API_BASE_URL` to the trusted **HTTPS** endpoint described below. The existing `AUTH_ALLOW_INSECURE_LOCAL_HTTP=1` exception applies only to loopback development. Put only the public API URL in the Expo environment file.
+
+### Shared account contract
+
+Accept one invitation on desktop, then use the same email and password on either client. Both password endpoints verify the same Argon2id hash in the configured station identity database (default `station-service/auth.sqlite3`). Desktop login returns HTTP 204 and an HttpOnly cookie. Mobile login at `POST /auth/token` returns HTTP 200 with this JSON shape:
+
+```json
+{"access_token":"<opaque session token>","token_type":"bearer","expires_in":3600}
+```
+
+The app stores the token in Expo SecureStore and sends it as `Authorization: Bearer <token>`. With either the cookie or the Bearer token, `GET /auth/me` returns the same account:
+
+```json
+{"id":"<user ID>","email":"resident@umich.edu","role":"resident"}
+```
+
+Administrator accounts receive `"role":"admin"`.
+
+### Phone sign-in over HTTPS
+
+The station accepts `POST /auth/token` and Bearer requests only over HTTPS. The one exception is loopback (`AUTH_ALLOW_INSECURE_LOCAL_HTTP=1` with the API and client both on the workstation). The app also accepts only an `https://` API address. A phone on the lab network therefore needs a TLS certificate it trusts for the workstation's address. Plain `http://<lab-PC-IP>:8000` is for the `/health` check only.
+
+1. **Find the lab PC address.** In PowerShell on the lab PC, run `ipconfig`. Use the **IPv4 Address** of the Wi-Fi or Ethernet adapter on the same network as the phone (for example `10.0.0.153`). Ignore the GoPro `UsbNcm`/RNDIS adapters, which are point-to-point camera links. The address can change after a reboot or network change, so check it at the start of each session.
+2. **Create a certificate for that address.** Any certificate whose issuing CA the phone trusts works. With [mkcert](https://github.com/FiloSottile/mkcert), from `station-service/`:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m uvicorn app:app --host $env:STATION_LAN_ADDRESS --port 8443 --ssl-certfile $env:STATION_CERT_PEM --ssl-keyfile $env:STATION_KEY_PEM
+   mkcert -install
+   mkcert -cert-file station-lan.pem -key-file station-lan-key.pem 10.0.0.153 localhost 127.0.0.1
    ```
 
-3. Allow the API port, and Metro port `8081` for LAN bundling, on the approved development network. Open the API’s `/health` URL from the phone to verify DNS, TLS, and network access. Point `.env.local` at that API’s base URL. Expo’s development tunnel can carry the JavaScript bundle, while the API still needs its own reachable HTTPS address.
-4. Install Expo Go for SDK 58, or use a compatible native development build. Scan the QR code printed by Metro with Expo Go on Android or the Camera app on iPhone. If Expo Go on iPhone prompts for account pairing, sign in to Expo CLI with `npx.cmd expo login` and sign in to Expo Go with the same account. [Expo Go downloads](https://expo.dev/go) · [Expo device setup](https://docs.expo.dev/get-started/start-developing/)
-5. Sign in with an invited resident or admin account. Use a completed session that the account can already open on desktop. Select a posture, tap the chart, relaunch to check session restoration, then log out.
+   Keep the key out of Git. `*.pem` must not be committed.
+3. **Trust the CA on the phone.** Run `mkcert -CAROOT` to find `rootCA.pem`. Send that file (the CA certificate, never a key) to the phone.
+   - **iPhone:** install it under Settings › General › VPN & Device Management. Then enable it under Settings › General › About › Certificate Trust Settings.
+   - **Android:** Expo Go does not trust user-installed CAs. Use a native development build that trusts the CA, or a certificate from a publicly trusted CA for a DNS name that resolves to the lab PC.
+4. **Run the API with TLS** from `station-service/` with the virtual environment active:
 
-For an Android emulator, boot the emulator in Android Studio and press `a` in Metro, or run `npm.cmd run android`. The Android emulator’s `10.0.2.2` host alias can route to a server on the workstation, and the HTTPS certificate must match the hostname or address in the API URL. A trusted station DNS name is usually simpler. On macOS, start an Xcode iOS simulator and press `i`, or run `npm run ios`. Windows developers can test iOS with a physical iPhone.
+   ```powershell
+   python -m uvicorn app:app --host 0.0.0.0 --port 8443 --ssl-certfile station-lan.pem --ssl-keyfile station-lan-key.pem
+   ```
+
+   Allow inbound TCP 8443 (API) and 8081 (Metro) in Windows Defender Firewall for the **Private** network profile only.
+5. **Check from the phone.** Open `https://10.0.0.153:8443/health` in the phone's browser. It must show `{"status":"ok"}` without a certificate warning.
+6. **Point the app at it.** In `resident-mobile/.env.local`, set the API address without `/health`. Restart Metro after any change:
+
+   ```dotenv
+   EXPO_PUBLIC_API_BASE_URL=https://10.0.0.153:8443
+   ```
+
+7. **Start Expo** from `resident-mobile/`: `npm.cmd start -- --lan --clear`. Install Expo Go for SDK 58, then scan the QR code (Camera app on iPhone, Expo Go on Android). If Expo Go on iPhone asks for account pairing, run `npx.cmd expo login` and sign in to Expo Go with the same account. [Expo Go downloads](https://expo.dev/go) · [Expo device setup](https://docs.expo.dev/get-started/start-developing/)
+
+#### Physical-phone test procedure
+
+1. On the desktop station, log in as a resident and record a short session. Wait until Session Analysis shows the analysis as complete.
+2. On the phone, log in with the same email and password. **My Sessions** should list that session and no one else's. A wrong password shows “That email or password is incorrect.”
+3. Open the session. Check the four Reference Zone cards: green/red percentages and **Trial assessed** should match the desktop. Neck is selected first.
+4. Tap each card. The chart, category breakdown, and selected-point details should change to that posture. Tap and drag across the chart. Time, value, and category should follow your finger. The frame area should say the recorded frame is unavailable remotely.
+5. Force-quit and reopen the app. You should go straight to My Sessions. Tap **Log out**. You should return to Login, and reopening the app should stay on Login.
+6. Log in as a second resident. The first resident's session must not appear. Log in as an administrator. All sessions appear, with owner emails, and legacy sessions are labelled **Unassigned**.
+7. Tokens expire after one hour. After that, any request returns you to Login with “Your session expired.”
+
+For an Android emulator, boot it in Android Studio and press `a` in Metro, or run `npm.cmd run android`. The HTTPS certificate must match the hostname or address in the API URL. On macOS, start an Xcode iOS simulator and press `i`.
 
 ## Account and media behavior
 
-- The API returns a one-hour Bearer token. SecureStore saves the token, expiration time, and matching API base URL in Android Keystore-backed storage or the iOS Keychain. The password and role are held only in memory. The app verifies identity with `/auth/me` after login and on reopen.
-- Requests use HTTPS with certificate verification. A protected `401` clears the saved token and returns to Login. If the API is unreachable during restore, the app keeps the secure record and offers retry or logout. Logout clears SecureStore and requests server revocation when the API is reachable.
-- The list displays the sessions returned by `GET /sessions`. Admin owner email is shown when provided. Processing and failed sessions remain visible. Detail refreshes when a pending or processing session changes status.
-- The app renders reference percentages, trial assessed, categories, and point values from the existing API. The shaded chart bands use the returned point category keys, and the selected point shows the corresponding score or adjustment.
-- Native sessions currently report `review_media_available: false`. The app shows point details and a short media availability message. A frame request is made only when the API reports `true` and a point is selected. Successful frames are held in memory for display.
+- The app is review-only. It has no camera, recording, OpenPose, or station-configuration controls.
+- `POST /auth/token` returns a one-hour Bearer token. SecureStore saves the token, its expiry time, and the API base URL it belongs to, with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`: iOS Keychain, or Android Keystore-backed storage. It never uses AsyncStorage. The password is never stored. The app reads the user ID, email, and role from `GET /auth/me` after login and on every relaunch.
+- Any `401` on an authenticated request clears SecureStore and returns to Login. If the API is unreachable while restoring, the saved token is kept and the app offers retry or logout. Logout clears SecureStore and asks the server to revoke the token. Requests time out after 15 seconds.
+- `GET /sessions` decides which sessions appear. Residents receive their own sessions; administrators receive all of them. The app never filters by owner. Administrators see the owner's email, or **Unassigned** for legacy sessions. The list also shows processing, failed, recording, and interrupted states, and supports pull-to-refresh.
+- Session Analysis uses `GET /sessions/{id}` for the Reference Zone summaries, category distributions, and trial-assessed percentages. It uses `GET /sessions/{id}/analysis/metrics/{metric}` for the time series and polls `/analysis-status` while analysis is running. All values come from the station unchanged.
+- Raw video stays on the station. The station reports `review_media_available: false` to mobile clients, so the app never calls the frame endpoint. It shows “Recorded frame is unavailable remotely for this session.” When the API reports `true`, the same component fetches the frame from `/analysis/frame`.
 
 ## Verification
 

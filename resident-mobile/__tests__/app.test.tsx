@@ -59,7 +59,10 @@ function response(status: number, payload?: unknown, mime = 'application/json') 
   } as Awaited<ReturnType<typeof fetch>>;
 }
 
-function mockApi(options: { role?: 'admin' | 'resident'; invalidLogin?: boolean; expired?: boolean; media?: boolean } = {}) {
+function mockApi(options: {
+  role?: 'admin' | 'resident'; invalidLogin?: boolean; expired?: boolean; media?: boolean;
+  sessions?: SessionListItem[]; sessionsStatus?: number;
+} = {}) {
   request.mockImplementation(async (path, init) => {
     const route = new URL(String(path)).pathname;
     if (route === '/auth/token') {
@@ -70,6 +73,8 @@ function mockApi(options: { role?: 'admin' | 'resident'; invalidLogin?: boolean;
     if (headers.Authorization !== `Bearer ${accessToken}`) return response(401);
     if (route === '/auth/me') return response(200, { id: 'resident-1', email, role: options.role ?? 'resident' });
     if (route === '/auth/logout') return response(204);
+    if (route === '/sessions' && options.sessionsStatus) return response(options.sessionsStatus);
+    if (route === '/sessions' && options.sessions) return response(200, { sessions: options.sessions });
     if (route === '/sessions') return response(200, { sessions: [session, {
       ...session, session_id: 'processing', session_label: 'Processing sample', analysis_status: 'processing', owner_email: null,
     }, {
@@ -176,7 +181,7 @@ test('shows admin owner information and all four API summaries with interactive 
     await screen.findByText(distribution[0].rula_score === null ? distribution[0].label : `${distribution[0].label} · RULA ${distribution[0].rula_score}`);
     await tapLatePoint();
     expect(request.mock.calls.some(([url]) => String(url).endsWith(`/analysis/metrics/${key}`))).toBe(true);
-    expect(screen.getByText('Recorded frame unavailable on mobile for this session.')).toBeOnTheScreen();
+    expect(screen.getByText('Recorded frame is unavailable remotely for this session.')).toBeOnTheScreen();
     if (key === 'shoulder_hiking') {
       expect(screen.getByText('22.00% of hip width')).toBeOnTheScreen();
       expect(screen.getByText('RULA raised-shoulder adjustment')).toBeOnTheScreen();
@@ -230,4 +235,72 @@ test.each([
   await screen.findByRole('button', { name: 'Log In' });
   expect(request).not.toHaveBeenCalled();
   expect(storage.size).toBe(0);
+});
+
+test('shows exactly the sessions the API authorizes, without client-side ownership filtering', async () => {
+  const other = { ...session, session_id: 'other', session_label: 'Session owned by another ID', owner_user_id: 'someone-else', owner_email: null };
+  mockApi({ sessions: [session, other] });
+  seedSession();
+  await render(<App />);
+  await screen.findByText('Slit-lamp practice');
+  // The backend decides visibility; the resident app renders every returned row and no owner details.
+  expect(screen.getByText('Session owned by another ID')).toBeOnTheScreen();
+  expect(screen.getByText('Resident')).toBeOnTheScreen();
+  expect(screen.queryByText('owner@example.test')).toBeNull();
+  expect(screen.queryByText('Unassigned')).toBeNull();
+  expect(request.mock.calls.filter(([url]) => String(url) === `${baseUrl}/sessions`)).toHaveLength(1);
+});
+
+test('admin rows identify owners, unassigned legacy sessions, and recording states', async () => {
+  mockApi({ role: 'admin', sessions: [
+    session,
+    { ...session, session_id: 'legacy', session_label: 'Legacy recording', owner_user_id: null, owner_email: null, analysis_status: 'unknown' },
+    { ...session, session_id: 'live', session_label: 'Live recording', status: 'recording', analysis_status: 'pending' },
+    { ...session, session_id: 'cut', session_label: 'Cut recording', status: 'interrupted', analysis_status: 'pending' },
+  ] });
+  seedSession();
+  await render(<App />);
+  await screen.findByText('Administrator');
+  expect(screen.getAllByText('owner@example.test')).toHaveLength(3);
+  expect(screen.getByText('Unassigned')).toBeOnTheScreen();
+  expect(screen.getByText('Status unavailable')).toBeOnTheScreen();
+  expect(screen.getByText('Recording in progress at the station.')).toBeOnTheScreen();
+  expect(screen.getByText('Recording was interrupted.')).toBeOnTheScreen();
+});
+
+test('shows empty history and recovers from a list error', async () => {
+  mockApi({ sessionsStatus: 500 });
+  seedSession();
+  await render(<App />);
+  await screen.findByText('Couldn’t load sessions.');
+  mockApi({ sessions: [] });
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByText('No sessions are available yet.');
+});
+
+test('detailed categories match the API for every posture without inventing RULA scores', async () => {
+  mockApi();
+  seedSession();
+  await render(<App />);
+  await openAnalysis();
+  const headings: Record<MetricKey, string> = {
+    neck_flexion_extension: 'RULA neck posture categories',
+    shoulder_hiking: 'Shoulder hiking classification',
+    forward_trunk_lean: 'RULA trunk posture categories',
+    lateral_trunk_lean: 'Side-bending adjustment',
+  };
+  for (const [key, label, distribution] of metrics) {
+    await fireEvent.press(screen.getByRole('button', { name: new RegExp(`^${label}\\.`) }));
+    await screen.findByText(headings[key]);
+    for (const item of distribution) {
+      const text = item.rula_score === null ? item.label : `${item.label} · RULA ${item.rula_score}`;
+      expect(screen.getByText(text)).toBeOnTheScreen();
+      expect(screen.getAllByText(`${item.percent_of_valid_time}%`).length).toBeGreaterThan(0);
+    }
+    if (key === 'shoulder_hiking' || key === 'lateral_trunk_lean') {
+      expect(screen.queryByText(/· RULA \d/)).toBeNull();
+    }
+  }
+  await fireEvent.press(screen.getByRole('button', { name: /^About RULA/ }));
+  expect(screen.getByText(/does not calculate a complete RULA grand score/)).toBeOnTheScreen();
 });

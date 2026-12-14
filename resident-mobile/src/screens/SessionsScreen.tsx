@@ -19,7 +19,8 @@ export function SessionsScreen({ navigation }: NativeStackScreenProps<AppStack, 
 
   function renderSession({ item }: { item: SessionListItem }) {
     const title = item.session_label || item.session_id;
-    const owner = user?.role === 'admin' ? item.owner_email : null;
+    const owner = user?.role === 'admin' ? item.owner_email || (item.owner_user_id ? 'Owner account unavailable' : 'Unassigned') : null;
+    const note = recordingNote(item);
     return (
       <Pressable
         accessibilityRole='button'
@@ -32,6 +33,7 @@ export function SessionsScreen({ navigation }: NativeStackScreenProps<AppStack, 
           <Text style={common.secondary}>{formatDate(item.recorded_at)}</Text>
           {owner && <Text style={common.secondary}>{owner}</Text>}
           <StatusBadge status={item.analysis_status} />
+          {note && <Text style={common.secondary}>{note}</Text>}
         </View>
         <Text importantForAccessibility='no' style={styles.chevron}>›</Text>
       </Pressable>
@@ -62,6 +64,13 @@ export function SessionsScreen({ navigation }: NativeStackScreenProps<AppStack, 
       />
     </SafeAreaView>
   );
+}
+
+function recordingNote(item: SessionListItem) {
+  if (item.status === 'recording') return 'Recording in progress at the station.';
+  if (item.status === 'interrupted') return 'Recording was interrupted.';
+  if (item.local_files_available === false) return 'Session files are not on the station.';
+  return null;
 }
 
 function Separator() { return <View style={styles.separator} />; }

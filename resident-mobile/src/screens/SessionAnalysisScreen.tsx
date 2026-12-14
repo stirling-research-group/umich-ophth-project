@@ -27,7 +27,8 @@ export function SessionAnalysisScreen({ route }: NativeStackScreenProps<AppStack
   const stage = data?.analysis_status.stage;
   const active = data?.posture_summaries.find((summary) => summary.metric === selection && summary.status === 'available')
     ?? data?.posture_summaries.find((summary) => summary.status === 'available');
-  const owner = state.phase === 'signedIn' && state.user.role === 'admin' ? session.owner_email : undefined;
+  const owner = state.phase === 'signedIn' && state.user.role === 'admin'
+    ? data?.owner_email || session.owner_email || 'Unassigned' : undefined;
   const processing = status === 'pending' || status === 'processing';
 
   useEffect(() => {
@@ -57,7 +58,7 @@ export function SessionAnalysisScreen({ route }: NativeStackScreenProps<AppStack
       <ScrollView contentContainerStyle={common.page} refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={reload} />}>
         <View style={common.section}>
           <View style={[common.card, styles.session]}>
-            <Text accessibilityRole='header' style={styles.sessionTitle}>{data?.metadata.session_label || session.session_label || id}</Text>
+            <Text accessibilityRole='header' style={styles.sessionTitle}>{data?.session_label || data?.metadata.session_label || session.session_label || id}</Text>
             <Text style={common.secondary}>{formatDate(data?.metadata.started_at || data?.metadata.ended_at || data?.metadata.created_at || session.recorded_at)}</Text>
             {owner && <Text style={common.secondary}>{owner}</Text>}
             <StatusBadge status={status} />
@@ -109,7 +110,10 @@ function PostureDetails({ id, summary, reviewMediaAvailable }: { id: string; sum
       <Disclosure title='About this measurement'>
         <Text style={common.body}>{summary.reference_zone_exposure.rule_explanation}</Text>
         {metric === 'shoulder_hiking' && <Text style={common.secondary}>
-          The raised-shoulder adjustment adds +1 to the upper-arm posture score. The right, left, and bilateral labels describe the prototype’s detected posture states.
+          RULA’s raised-shoulder adjustment adds +1 to the upper-arm posture score. Neutral, right, left, and bilateral hiking are the prototype’s detected states, not RULA score levels.
+        </Text>}
+        {metric === 'lateral_trunk_lean' && <Text style={common.secondary}>
+          RULA’s side-bending adjustment adds +1 to the trunk posture score. The detection tolerance is project-specific.
         </Text>}
       </Disclosure>
       <SelectedPointCard sessionId={id} summary={summary} point={points[index]} reviewMediaAvailable={reviewMediaAvailable} />
@@ -121,7 +125,12 @@ function Methodology() {
   const [linkFailed, setLinkFailed] = useState(false);
   return (
     <Disclosure title='About RULA'>
-      <Text style={common.body}>This prototype reports selected posture components of the Rapid Upper Limb Assessment.</Text>
+      <Text style={common.body}>This prototype reports selected posture components of the Rapid Upper Limb Assessment (RULA). It does not calculate a complete RULA grand score.</Text>
+      <Text style={common.secondary}>• Neck: categories are RULA neck posture bands.</Text>
+      <Text style={common.secondary}>• Forward trunk: categories are RULA trunk bands. The “approximately upright” tolerance is project-specific.</Text>
+      <Text style={common.secondary}>• Lateral trunk: RULA defines a side-bending adjustment. The tolerance used to detect it is project-specific.</Text>
+      <Text style={common.secondary}>• Shoulder elevation: RULA defines a raised-shoulder adjustment. The hip-width threshold used to detect it is project-specific.</Text>
+      <Text style={common.secondary}>Each posture’s “About this measurement” shows the exact threshold reported by the station.</Text>
       <Text accessibilityRole='link' style={styles.citation} onPress={() => {
         void Linking.openURL('https://doi.org/10.1016/0003-6870(93)90080-S').catch(() => setLinkFailed(true));
       }}>
