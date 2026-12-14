@@ -33,11 +33,10 @@ class AnalysisPipelineTests(unittest.TestCase):
 
             with patch.object(runner_module, "SESSIONS_DIR", sessions_dir), \
                  patch.object(session_catalog, "SESSIONS_DIR", sessions_dir):
-                sessions = session_catalog.list_sessions()
+                detail = session_catalog.session_detail("legacy_session", include_posture_summaries=False)
 
-            self.assertEqual(len(sessions), 1)
-            self.assertEqual(sessions[0]["analysis_status"], "pending")
-            self.assertEqual(sessions[0]["available_views"], ["side"])
+            self.assertEqual(detail["analysis_status"]["status"], "pending")
+            self.assertEqual(detail["available_views"], ["side"])
 
     def test_legacy_openpose_complete_status_is_not_full_analysis_complete(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

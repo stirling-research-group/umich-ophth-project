@@ -7,7 +7,7 @@ import subprocess
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from analysis_status_store import (
     InvalidAnalysisStatusError,
@@ -27,6 +27,23 @@ OPENPOSE_SCRIPTS = {
     "wsl": REPO_ROOT / "openpose-pipeline" / "run_openpose_wsl.ps1",
 }
 VIEWS = ("side", "rear")
+# Installation paths used by the wrappers above (test_openpose_readiness checks they agree).
+CPU_OPENPOSE_EXE = REPO_ROOT / "openpose-pipeline" / "openpose" / "bin" / "OpenPoseDemo.exe"
+CPU_BODY25_MODEL = REPO_ROOT / "openpose-pipeline" / "openpose" / "models" / "pose" / "body_25" / "pose_iter_584000.caffemodel"
+WSL_OPENPOSE_EXE = "~/openpose/build/examples/openpose/openpose.bin"
+WSL_BODY25_MODEL = "~/openpose/models/pose/body_25/pose_iter_584000.caffemodel"
+_WSL_MISSING_EXE = 3
+_WSL_MISSING_MODEL = 4
+# Called with the session ID after analysis_status.json changes; failures are logged, never raised.
+status_listeners: list[Callable[[str], None]] = []
+
+
+def _notify_status_listeners(session_id: str) -> None:
+    for listener in list(status_listeners):
+        try:
+            listener(session_id)
+        except Exception:
+            logger.exception("Analysis status listener failed for session=%s", session_id)
 
 
 class OpenPoseRunnerError(Exception):
@@ -34,6 +51,16 @@ class OpenPoseRunnerError(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+
+
+def _backend_result(backend: str, state: str, *, wrapper_exists: bool = True, error: str | None = None,
+                    **extra: Any) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "backend": backend, "state": state, "ready": state == "ready", "wrapper_exists": wrapper_exists, **extra,
+    }
+    if error is not None:
+        result["error"] = error
+    return result
 
 
 def _timestamp() -> str:
@@ -46,44 +73,64 @@ class OpenPoseRunner:
         self._jobs: set[str] = set()
 
     def backend_status(self) -> dict[str, Any]:
+        """Report whether the configured backend can launch, without running inference.
+
+        state is "ready", "not_configured" (wrapper, executable or BODY_25 model missing,
+        or an unknown backend name) or "unavailable" (WSL could not start or respond).
+        """
         configured_backend = os.environ.get("OPENPOSE_BACKEND", "cpu").strip().lower()
         if configured_backend not in OPENPOSE_SCRIPTS:
-            return {
-                "backend": configured_backend,
-                "wrapper_exists": False,
-                "ready": False,
-                "error": "OPENPOSE_BACKEND must be either 'cpu' or 'wsl'.",
-            }
-
-        script = OPENPOSE_SCRIPTS[configured_backend]
-        wrapper_exists = script.is_file()
-        result: dict[str, Any] = {
-            "backend": configured_backend,
-            "wrapper_exists": wrapper_exists,
-            "ready": wrapper_exists,
-        }
-        if not wrapper_exists:
-            result["error"] = "The configured OpenPose wrapper is missing."
-            return result
-
-        if configured_backend == "wsl":
-            try:
-                wsl_check = subprocess.run(
-                    ["wsl.exe", "bash", "-lc", "true"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=10,
-                    check=False,
+            return _backend_result(
+                configured_backend, "not_configured", wrapper_exists=False,
+                error="OPENPOSE_BACKEND must be either 'cpu' or 'wsl'.",
+            )
+        if not OPENPOSE_SCRIPTS[configured_backend].is_file():
+            return _backend_result(
+                configured_backend, "not_configured", wrapper_exists=False,
+                error="The configured OpenPose wrapper is missing.",
+            )
+        if configured_backend == "cpu":
+            missing = [label for label, path in (
+                ("OpenPose executable", CPU_OPENPOSE_EXE), ("BODY_25 model", CPU_BODY25_MODEL),
+            ) if not path.is_file()]
+            if missing:
+                return _backend_result(
+                    "cpu", "not_configured",
+                    error=f"CPU OpenPose is not installed: {' and '.join(missing)} not found under openpose-pipeline/openpose.",
                 )
-                wsl_available = wsl_check.returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                wsl_available = False
-            result["wsl_available"] = wsl_available
-            result["ready"] = wrapper_exists and wsl_available
-            if not wsl_available:
-                result["error"] = "WSL is unavailable or could not start its configured distribution."
-        return result
+            return _backend_result("cpu", "ready")
+
+        check = (
+            f"test -x {WSL_OPENPOSE_EXE} || exit {_WSL_MISSING_EXE}; "
+            f"test -f {WSL_BODY25_MODEL} || exit {_WSL_MISSING_MODEL}"
+        )
+        try:
+            completed = subprocess.run(
+                ["wsl.exe", "bash", "-lc", check],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            completed = None
+        if completed is None or completed.returncode not in {0, _WSL_MISSING_EXE, _WSL_MISSING_MODEL}:
+            return _backend_result(
+                "wsl", "unavailable", wsl_available=False,
+                error="WSL is unavailable or could not start its configured distribution.",
+            )
+        if completed.returncode == _WSL_MISSING_EXE:
+            return _backend_result(
+                "wsl", "not_configured", wsl_available=True,
+                error=f"WSL OpenPose is not installed: {WSL_OPENPOSE_EXE} not found.",
+            )
+        if completed.returncode == _WSL_MISSING_MODEL:
+            return _backend_result(
+                "wsl", "not_configured", wsl_available=True,
+                error=f"WSL OpenPose BODY_25 model not found: {WSL_BODY25_MODEL}.",
+            )
+        return _backend_result("wsl", "ready", wsl_available=True)
 
     def get_status(self, session_id: str) -> dict[str, Any]:
         session_dir = self._session_dir(session_id)
@@ -430,6 +477,7 @@ class OpenPoseRunner:
         status_path = session_dir / "analysis_status.json"
         if replace:
             write_status(status_path, status)
+            _notify_status_listeners(session_dir.name)
             return
 
         def apply_update(current: dict[str, Any]) -> None:
@@ -448,6 +496,7 @@ class OpenPoseRunner:
                 current_views.setdefault(view, {}).update(view_status)
 
         update_status(status_path, apply_update, views=VIEWS)
+        _notify_status_listeners(session_dir.name)
 
     def _persist_status(
         self,

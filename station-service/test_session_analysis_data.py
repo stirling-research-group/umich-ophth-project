@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +20,9 @@ import openpose_runner as runner_module
 import session_catalog
 from analysis.analyze_openpose import build_summary
 from analysis.posture_metrics import DEFAULT_THRESHOLDS
+from alembic import command
+from alembic.config import Config
+from auth.db import engine_for
 from auth.models import User
 from auth.security import Identity, require_authenticated
 from session_analysis_data import METRIC_SPECS, metric_time_series, posture_summaries
@@ -30,6 +34,15 @@ class SessionAnalysisDataTests(unittest.TestCase):
         self.sessions_dir = Path(self.temporary.name)
         self.session_dir = self.sessions_dir / "test_session"
         (self.session_dir / "raw").mkdir(parents=True)
+        # Session access reads the catalog: use a throwaway migrated database, never the station's.
+        database = Path(self.temporary.name).with_suffix(".sqlite3")
+        self.addCleanup(database.unlink, missing_ok=True)
+        environment = patch.dict(os.environ, {"AUTH_DATABASE_URL": f"sqlite:///{database.as_posix()}"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.addCleanup(engine_for.cache_clear)
+        self.addCleanup(lambda: engine_for(f"sqlite:///{database.as_posix()}").dispose())
+        command.upgrade(Config(str(Path(__file__).parent / "alembic.ini")), "head")
         # These tests target the posture APIs using an administrator for legacy fixtures.
         identity = Identity(User(id="posture-test-admin", role="admin"), "browser", "test")
         overrides = station_app.app.dependency_overrides

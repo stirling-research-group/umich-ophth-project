@@ -12,16 +12,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
+import openpose_runner as openpose_runner_module
+import session_catalog
 from auth.config import allowed_web_origins
 from auth.db import Database
-from auth.models import User
+from auth.models import StationSession, User
 from auth.routes import router as auth_router
-from auth.security import Authenticated, StationUser, require_station
+from auth.security import AdminUser, Authenticated, StationUser, require_station
 from cameras import camera_inventory, stream_camera_preview
 from openpose_runner import OpenPoseRunnerError, openpose_runner
 from session_access import AccessibleSession
-from session_catalog import list_sessions, plot_path, session_detail
+from session_catalog import list_catalog, plot_path, session_detail
 from session_analysis_data import AnalysisDataError, metric_time_series, saved_video_frame
 from session_manager import SessionError, session_manager
 from station_cameras import is_stable_camera_id, station_camera_manager
@@ -31,10 +34,13 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await asyncio.to_thread(session_catalog.reconcile_on_startup)
+    openpose_runner_module.status_listeners.append(session_catalog.on_analysis_status_saved)
     await asyncio.to_thread(station_camera_manager.start)
     try:
         yield
     finally:
+        openpose_runner_module.status_listeners.remove(session_catalog.on_analysis_status_saved)
         await asyncio.to_thread(session_manager.shutdown)
         await asyncio.to_thread(station_camera_manager.shutdown)
 
@@ -59,7 +65,7 @@ async def prevent_shared_response_caching(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def handle_validation_error(request: Request, error: RequestValidationError):
-    if request.url.path.startswith(("/auth/", "/admin/invitations")):
+    if request.url.path.startswith(("/auth/", "/admin/")):
         return JSONResponse(status_code=422, content={"detail": "Check the required fields and try again."})
     return await request_validation_exception_handler(request, error)
 
@@ -130,16 +136,28 @@ class SessionStartRequest(BaseModel):
         return normalized
 
 
-@app.post("/sessions/start")
-def start_session(request: SessionStartRequest, identity: StationUser) -> dict[str, Any]:
+def _catalog(db: Database, session_id: str, *, owner_user_id: str | None = None) -> None:
+    """Record a lifecycle change. A database failure never affects the recorded files:
+    metadata.json keeps the station-written owner, and reconciliation backfills the row."""
     try:
-        return session_manager.start(identity.user.id, request.session_label)
+        session_catalog.sync_and_commit(db, session_id, owner_user_id=owner_user_id)
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Could not update the session catalog for session=%s", session_id)
+
+
+@app.post("/sessions/start")
+def start_session(request: SessionStartRequest, identity: StationUser, db: Database) -> dict[str, Any]:
+    try:
+        result = session_manager.start(identity.user.id, request.session_label)
     except SessionError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from error
+    _catalog(db, result["session_id"], owner_user_id=identity.user.id)
+    return result
 
 
 @app.post("/sessions/stop")
-def stop_session(identity: StationUser) -> dict[str, Any]:
+def stop_session(identity: StationUser, db: Database) -> dict[str, Any]:
     try:
         owner = None if identity.user.role == "admin" else identity.user.id
         result = session_manager.stop(owner_user_id=owner)
@@ -153,6 +171,7 @@ def stop_session(identity: StationUser) -> dict[str, Any]:
             result["session_id"],
             "Analysis could not be started. Check the station service log.",
         )
+    _catalog(db, result["session_id"])
     return result
 
 
@@ -162,24 +181,66 @@ def get_current_session(identity: StationUser) -> dict[str, Any]:
     return session_manager.current(owner_user_id=owner)
 
 
+def _owner_emails(db: Database, owner_ids: set[str]) -> dict[str, str]:
+    if not owner_ids:
+        return {}
+    return dict(db.execute(select(User.id, User.email).where(User.id.in_(owner_ids))).all())
+
+
 @app.get("/sessions")
 def get_sessions(identity: Authenticated, db: Database) -> dict[str, Any]:
-    admin = identity.user.role == "admin"
-    sessions = list_sessions(owner_user_id=None if admin else identity.user.id)
-    if admin:
-        owners = {entry["owner_user_id"] for entry in sessions if entry["owner_user_id"]}
-        emails = dict(db.execute(select(User.id, User.email).where(User.id.in_(owners))).all()) if owners else {}
+    """Residents receive only sessions they own; administrators receive every session."""
+    sessions = list_catalog(db, identity.user, review_media_allowed=identity.kind == "browser")
+    if identity.user.role == "admin":
+        emails = _owner_emails(db, {entry["owner_user_id"] for entry in sessions if entry["owner_user_id"]})
         for entry in sessions:
             entry["owner_email"] = emails.get(entry["owner_user_id"])
     return {"sessions": sessions}
 
 
+class SessionOwnerAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    owner_user_id: StrictStr
+
+
+@app.put("/admin/sessions/{session_id}/owner")
+def assign_session_owner(
+    session_id: str, assignment: SessionOwnerAssignment, _admin: AdminUser, db: Database,
+) -> dict[str, Any]:
+    """Assign a legacy session that has no owner. Owned sessions are never reassigned here."""
+    record = db.get(StationSession, session_id)
+    if record is None and session_catalog.session_directory(session_id) is not None:
+        record = session_catalog.sync_and_commit(db, session_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    if record.owner_user_id is not None:
+        raise HTTPException(status_code=409, detail="This session already has an owner.")
+    owner = db.get(User, assignment.owner_user_id)
+    if owner is None or not owner.is_active:
+        raise HTTPException(status_code=400, detail="Choose an existing active account.")
+    session_catalog.assign_owner(db, record, owner)
+    return {"session_id": record.id, "owner_user_id": owner.id, "owner_email": owner.email}
+
+
 @app.get("/sessions/{session_id}")
-def get_session(session: AccessibleSession) -> dict[str, Any]:
+def get_session(session: AccessibleSession, db: Database) -> dict[str, Any]:
     try:
         detail = session_detail(session.session_id)
     except OpenPoseRunnerError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from error
+    record = session.record
+    detail.update({
+        "owner_user_id": record.owner_user_id,
+        "session_label": record.session_label,
+        "status": record.recording_status,
+        "completed_at": session_catalog.iso_time(record.completed_at),
+        "station_id": record.station_id,
+    })
+    if session.identity.user.role == "admin":
+        detail["owner_email"] = _owner_emails(db, {record.owner_user_id} if record.owner_user_id else set()).get(
+            record.owner_user_id
+        )
     review_views = []
     if session.identity.kind == "browser":
         for view in detail["available_views"]:
@@ -225,12 +286,14 @@ def get_session_analysis_frame(
 
 
 @app.post("/sessions/{session_id}/analysis/{view}/retry")
-def retry_posture_analysis(session: AccessibleSession, view: str) -> dict[str, Any]:
+def retry_posture_analysis(session: AccessibleSession, view: str, db: Database) -> dict[str, Any]:
     require_station(session.identity)
     try:
-        return openpose_runner.retry_posture(session.session_id, view)
+        status = openpose_runner.retry_posture(session.session_id, view)
     except OpenPoseRunnerError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from error
+    _catalog(db, session.session_id)
+    return status
 
 
 @app.get("/sessions/{session_id}/analysis-status")
@@ -242,12 +305,14 @@ def get_analysis_status(session: AccessibleSession) -> dict[str, Any]:
 
 
 @app.post("/sessions/{session_id}/analyze")
-def analyze_session(session: AccessibleSession) -> dict[str, Any]:
+def analyze_session(session: AccessibleSession, db: Database) -> dict[str, Any]:
     require_station(session.identity)
     try:
-        return openpose_runner.start(session.session_id)
+        status = openpose_runner.start(session.session_id)
     except OpenPoseRunnerError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from error
+    _catalog(db, session.session_id)
+    return status
 
 
 class CameraConfigUpdate(BaseModel):

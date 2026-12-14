@@ -12,7 +12,7 @@ from contextlib import redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
@@ -20,6 +20,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 import app as station_app
@@ -29,7 +30,7 @@ import session_manager as recorder_module
 from auth import config as auth_config, create_admin, db as auth_db, list_users, security
 from auth.config import allowed_web_origins
 from auth.db import engine_for
-from auth.models import AuthSession, Invitation, User, utcnow
+from auth.models import AuthSession, Invitation, StationSession, User, utcnow
 from station_cameras import CameraDevice, StationCameraManager, _stable_device_id
 from test_station_cameras import FakeCapture, FakeWriter
 
@@ -144,6 +145,43 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(unknown.status_code, 401)
         self.assertEqual(wrong.json(), unknown.json())
         self.assertEqual(wrong.json(), {"detail": "Invalid email or password."})
+
+    def test_invited_resident_and_admin_share_identity_across_clients(self):
+        email = "resident@umich.edu"
+        accepted = self.client().post("/auth/invitations/accept", json=self.acceptance(self.invitation(email), email))
+        self.assertEqual(accepted.status_code, 201)
+        for address, role, user_id in ((email, "resident", accepted.json()["id"]), (ADMIN, "admin", self.ids[ADMIN])):
+            with self.subTest(role=role):
+                desktop = self.client(address)
+                mobile = self.client(browser=False)
+                issued = mobile.post("/auth/token", json={"email": address, "password": self.password})
+                self.assertEqual(issued.status_code, 200)
+                token = issued.json()["access_token"]
+                self.assertEqual(issued.json(), {"access_token": token, "token_type": "bearer", "expires_in": 3600})
+                mobile.headers["Authorization"] = f"Bearer {token}"
+                for client in (desktop, mobile):
+                    me = client.get("/auth/me")
+                    self.assertEqual(me.status_code, 200)
+                    self.assertEqual(me.json(), {"id": user_id, "email": address, "role": role})
+                with Session(self.engine) as db:
+                    db.execute(update(AuthSession).where(AuthSession.token_hash == security.token_hash(token))
+                               .values(expires_at=utcnow() - timedelta(seconds=1)))
+                    db.commit()
+                self.assertEqual(mobile.get("/auth/me").status_code, 401)
+                self.assertEqual(desktop.get("/auth/me").status_code, 200)
+
+    def test_invalid_password_and_inactive_user_rejected_on_both_clients(self):
+        for inactive in (False, True):
+            if inactive:
+                with Session(self.engine) as db:
+                    db.execute(update(User).where(User.id == self.ids[RESIDENT_A]).values(is_active=False))
+                    db.commit()
+            credentials = {"email": RESIDENT_A, "password": self.password if inactive else "incorrect-password"}
+            for path in ("/auth/login", "/auth/token"):
+                with self.subTest(inactive=inactive, path=path):
+                    response = self.client(browser=path == "/auth/login").post(path, json=credentials)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.json(), {"detail": "Invalid email or password."})
 
     def test_password_persistence_is_one_way_and_payload_errors_hide_input(self):
         with Session(self.engine) as db:
@@ -378,6 +416,159 @@ class AuthTests(unittest.TestCase):
             stopped = resident.post("/sessions/stop")
             self.assertEqual(stopped.status_code, 200, stopped.text)
             self.assertEqual(stopped.json()["metadata"]["owner_user_id"], self.ids[RESIDENT_A])
+
+    def catalog(self, session_id):
+        with Session(self.engine) as db:
+            return db.get(StationSession, session_id)
+
+    def bearer(self, email):
+        client = self.client(browser=False)
+        issued = client.post("/auth/token", json={"email": email, "password": self.password})
+        self.assertEqual(issued.status_code, 200, issued.text)
+        client.headers["Authorization"] = f"Bearer {issued.json()['access_token']}"
+        return client
+
+    def recording_camera(self):
+        device = CameraDevice(_stable_device_id("catalog-test-camera"), "Catalog test camera", 0)
+        config = {"side_camera_id": device.id, "rear_camera_id": None}
+        with patch("station_cameras.load_config", return_value=config):
+            camera_manager = StationCameraManager(enumerate_devices=lambda: [device], capture_factory=lambda _: FakeCapture())
+        camera_manager.start()
+        self.addCleanup(camera_manager.shutdown)
+        self.assertIsNotNone(camera_manager.stream_for(device.id).wait_for_frame(timeout=1))
+        return camera_manager
+
+    def test_recorded_session_is_cataloged_for_its_owner_on_desktop_and_mobile(self):
+        desktop = self.client(RESIDENT_A)
+        with patch.object(recorder_module, "station_camera_manager", self.recording_camera()), \
+             patch.object(recorder_module.cv2, "VideoWriter", side_effect=lambda *args: FakeWriter()), \
+             patch.object(runner_module.openpose_runner, "start", return_value={"status": "processing"}):
+            session_id = desktop.post("/sessions/start", json={"session_label": "catalog test"}).json()["session_id"]
+            record = self.catalog(session_id)
+            self.assertEqual((record.owner_user_id, record.recording_status), (self.ids[RESIDENT_A], "recording"))
+            self.assertEqual(record.session_label, "catalog test")
+            self.assertEqual(desktop.post("/sessions/stop").status_code, 200)
+        record = self.catalog(session_id)
+        self.assertEqual(record.recording_status, "completed")
+        self.assertIsNotNone(record.completed_at)
+        self.assertEqual(record.analysis_status, "pending")
+        for client in (desktop, self.bearer(RESIDENT_A)):
+            listed = client.get("/sessions").json()["sessions"]
+            self.assertEqual([item["session_id"] for item in listed], [session_id])
+            self.assertEqual(listed[0]["owner_user_id"], self.ids[RESIDENT_A])
+            self.assertEqual(listed[0]["status"], "completed")
+            self.assertEqual(client.get(f"/sessions/{session_id}").json()["owner_user_id"], self.ids[RESIDENT_A])
+        for other in (self.client(RESIDENT_B), self.bearer(RESIDENT_B)):
+            self.assertEqual(other.get("/sessions").json()["sessions"], [])
+            self.assertEqual(other.get(f"/sessions/{session_id}").status_code, 404)
+
+    def test_each_resident_lists_only_own_sessions_on_both_clients_and_admin_sees_all(self):
+        self.saved_session("session-a", RESIDENT_A)
+        self.saved_session("session-b", RESIDENT_B)
+        self.saved_session("legacy")
+        for email, expected in ((RESIDENT_A, ["session-a"]), (RESIDENT_B, ["session-b"])):
+            for client in (self.client(email), self.bearer(email)):
+                with self.subTest(email=email, client=client.headers.get("Authorization", "cookie")[:6]):
+                    sessions = client.get("/sessions").json()["sessions"]
+                    self.assertEqual([item["session_id"] for item in sessions], expected)
+                    self.assertNotIn("owner_email", sessions[0])
+        for admin in (self.client(ADMIN), self.bearer(ADMIN)):
+            rows = {item["session_id"]: item for item in admin.get("/sessions").json()["sessions"]}
+            self.assertEqual(set(rows), {"session-a", "session-b", "legacy"})
+            self.assertEqual(rows["session-b"]["owner_email"], RESIDENT_B)
+            self.assertIsNone(rows["legacy"]["owner_user_id"])
+
+    def test_catalog_owner_is_canonical_over_session_files(self):
+        self.saved_session("session-a", RESIDENT_A)
+        resident_a, resident_b = self.client(RESIDENT_A), self.client(RESIDENT_B)
+        self.assertEqual(resident_a.get("/sessions/session-a").status_code, 200)
+        # Editing metadata.json afterwards cannot transfer an already-cataloged session.
+        metadata = self.sessions / "session-a" / "metadata.json"
+        metadata.write_text(json.dumps({"owner_user_id": self.ids[RESIDENT_B]}), encoding="utf-8")
+        self.assertEqual(resident_b.get("/sessions/session-a").status_code, 404)
+        self.assertEqual(resident_b.get("/sessions").json()["sessions"], [])
+        self.assertEqual(resident_a.get("/sessions/session-a").status_code, 200)
+        # An owner ID that is not an account is cataloged as unassigned, never guessed.
+        self.saved_session("orphan")
+        (self.sessions / "orphan" / "metadata.json").write_text(json.dumps({"owner_user_id": "no-such-user"}), encoding="utf-8")
+        self.assertEqual(resident_a.get("/sessions/orphan").status_code, 404)
+        self.assertEqual(self.client(ADMIN).get("/sessions/orphan").status_code, 200)
+        self.assertIsNone(self.catalog("orphan").owner_user_id)
+
+    def test_admin_assigns_legacy_session_once_and_residents_cannot(self):
+        self.saved_session("legacy")
+        self.saved_session("session-b", RESIDENT_B)
+        resident, admin = self.client(RESIDENT_A), self.client(ADMIN)
+        path = "/admin/sessions/legacy/owner"
+        self.assertEqual(resident.put(path, json={"owner_user_id": self.ids[RESIDENT_A]}).status_code, 403)
+        self.assertEqual(self.bearer(RESIDENT_A).put(path, json={"owner_user_id": self.ids[RESIDENT_A]}).status_code, 403)
+        self.assertEqual(admin.put(path, json={"owner_user_id": "unknown"}).status_code, 400)
+        self.assertEqual(admin.put("/admin/sessions/missing/owner", json={"owner_user_id": self.ids[RESIDENT_A]}).status_code, 404)
+        assigned = admin.put(path, json={"owner_user_id": self.ids[RESIDENT_A]})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()["owner_email"], RESIDENT_A)
+        self.assertEqual(json.loads((self.sessions / "legacy" / "metadata.json").read_text(encoding="utf-8"))["owner_user_id"], self.ids[RESIDENT_A])
+        self.assertEqual([item["session_id"] for item in resident.get("/sessions").json()["sessions"]], ["legacy"])
+        self.assertEqual(admin.put(path, json={"owner_user_id": self.ids[RESIDENT_B]}).status_code, 409)
+        self.assertEqual(admin.put("/admin/sessions/session-b/owner", json={"owner_user_id": self.ids[RESIDENT_A]}).status_code, 409)
+
+    def test_catalog_failure_at_start_keeps_media_and_owner_is_recovered(self):
+        resident = self.client(RESIDENT_A)
+        with patch.object(recorder_module, "station_camera_manager", self.recording_camera()), \
+             patch.object(recorder_module.cv2, "VideoWriter", side_effect=lambda *args: FakeWriter()), \
+             patch.object(runner_module.openpose_runner, "start", return_value={"status": "processing"}), \
+             patch.object(session_catalog, "sync_and_commit", side_effect=OperationalError("insert", {}, Exception("database is locked"))), \
+             self.assertLogs("app", "ERROR"):
+            started = resident.post("/sessions/start", json={"session_label": "offline catalog"})
+            self.assertEqual(started.status_code, 200, started.text)
+            session_id = started.json()["session_id"]
+            self.assertEqual(resident.post("/sessions/stop").status_code, 200)
+        self.assertIsNone(self.catalog(session_id))
+        self.assertTrue((self.sessions / session_id / "metadata.json").is_file())
+        listed = resident.get("/sessions").json()["sessions"]
+        self.assertEqual([item["session_id"] for item in listed], [session_id])
+        self.assertEqual(self.catalog(session_id).owner_user_id, self.ids[RESIDENT_A])
+        self.assertEqual(self.client(RESIDENT_B).get(f"/sessions/{session_id}").status_code, 404)
+
+    def test_completed_analysis_survives_restart_and_status_updates_reach_catalog(self):
+        self.saved_session("session-a", RESIDENT_A, video=True)
+        self.saved_session("interrupted", RESIDENT_A)
+        metadata = self.sessions / "interrupted" / "metadata.json"
+        metadata.write_text(json.dumps({"owner_user_id": self.ids[RESIDENT_A], "status": "recording"}), encoding="utf-8")
+        session_catalog.reconcile_on_startup()
+        self.assertEqual(self.catalog("session-a").analysis_status, "pending")
+        self.assertEqual(self.catalog("interrupted").recording_status, "interrupted")
+
+        listener = MagicMock()
+        with patch.object(runner_module, "status_listeners", [session_catalog.on_analysis_status_saved, listener]):
+            runner_module.openpose_runner._save_status(
+                self.sessions / "session-a",
+                {"status": "complete", "views": {"side": {"status": "complete", "openpose_status": "complete", "posture_status": "complete"}}},
+                replace=True,
+            )
+        listener.assert_called_once_with("session-a")
+        self.assertEqual(self.catalog("session-a").analysis_status, "complete")
+
+        # Simulated restart: drop pooled connections and in-memory state, then reconcile again.
+        self.engine.dispose()
+        engine_for.cache_clear()
+        self.engine = auth_db.engine()
+        self.addCleanup(self.engine.dispose)
+        self.recordings.shutdown()
+        self.recordings = recorder_module.SessionManager()
+        self.enterContext(patch.object(station_app, "session_manager", self.recordings))
+        session_catalog.reconcile_on_startup()
+        self.assertEqual(self.catalog("interrupted").recording_status, "interrupted")
+        mobile = self.bearer(RESIDENT_A)
+        rows = {item["session_id"]: item for item in mobile.get("/sessions").json()["sessions"]}
+        self.assertEqual(rows["session-a"]["analysis_status"], "complete")
+        self.assertIs(rows["session-a"]["review_media_available"], False)
+        self.assertIs(rows["session-a"]["side_available"], True)
+        detail = mobile.get("/sessions/session-a").json()
+        self.assertEqual(detail["analysis_status"]["status"], "complete")
+        self.assertTrue(any(item.get("reference_zone_exposure") for item in detail["posture_summaries"]))
+        self.assertEqual(mobile.get("/sessions/session-a/analysis/metrics/neck_flexion_extension").status_code, 200)
+        self.assertIs(self.client(RESIDENT_A).get("/sessions").json()["sessions"][0]["review_media_available"], True)
 
     def test_first_admin_bootstrap_hashes_password_and_prevents_repeating(self):
         with Session(self.engine) as db:

@@ -19,7 +19,7 @@ python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000
 
 Run `python -m auth.create_admin` once after migrating. It prompts for an email and a password of 12–128 characters with echo disabled. It refuses, without changing anything, if the database already has an administrator or an account for that email. Later account creation uses invitations. Apply `python -m alembic upgrade head` when upgrading the database schema.
 
-Run `python -m auth.list_users` to see which identity database this machine uses and the accounts it holds (email, role, active/inactive, creation time). It never prints password hashes or tokens.
+Run `python -m auth.list_users` to see which identity database this machine uses and the accounts it holds (user ID, email, role, active/inactive, creation time). It never prints password hashes or tokens.
 
 ## Development databases
 
@@ -37,7 +37,7 @@ The React interface runs separately from `resident-interface/` with `npm.cmd run
 
 | Variable | Purpose |
 | --- | --- |
-| `AUTH_DATABASE_URL` | SQLAlchemy database URL for all identity data. Omit it to use the Git-ignored `station-service/auth.sqlite3`. For PostgreSQL install `psycopg[binary]`, set a `postgresql+psycopg://` URL in the environment, and run the same Alembic migrations. Keep database credentials out of Git and preserve user IDs when migrating data. |
+| `AUTH_DATABASE_URL` | SQLAlchemy database URL for identity data and the session catalog (one database). Omit it to use the Git-ignored `station-service/auth.sqlite3`. For PostgreSQL install `psycopg[binary]`, set a `postgresql+psycopg://` URL in the environment, and run the same Alembic migrations. Keep database credentials out of Git and preserve user IDs when migrating data. |
 | `AUTH_WEB_ORIGIN` | Trusted web origin for credentialed CORS, browser writes, and generated invitation links. Defaults to `http://127.0.0.1:5173`. Set it to the actual HTTPS frontend origin for a deployed station, or include the new port if you change the local Vite port. |
 | `AUTH_ALLOW_INSECURE_LOCAL_HTTP` | Use `1` for local HTTP development on loopback. The backend accepts `127.0.0.1`, `localhost`, and `[::1]` on the configured frontend port in this mode. Leave it unset for deployment. |
 
@@ -47,7 +47,9 @@ Deploy the web app and API over HTTPS on the same site. Browser login sets a hos
 
 - Log in with email and password. `GET /auth/me` returns ID, email, and role. Logging out revokes the current credential on the server.
 - As an administrator, open **Invite Users** on Home, enter the resident's email, and copy the generated link to share privately. The link expires in 24 hours. The resident opens it, confirms the supplied email, sets a password, and logs in. There is no public signup form. An active account or a pending invitation for the same address returns a conflict.
-- Start a New Session while logged in to create an owned recording. The recorder writes the logged-in user's ID to `owner_user_id` in `metadata.json`. Residents can list, open, and review only their own sessions. Administrators see all sessions and the owner's email when available. A legacy directory without an owner appears as **Unassigned** for administrators.
+- Start a New Session while logged in to create an owned recording. The server records the logged-in user's ID as `owner_user_id` in the `station_sessions` catalog table, and also in `metadata.json` as a backup copy. The catalog is canonical: authorization never reads the owner from the session label, a typed name, or an edited file once the session is cataloged. Residents can list, open, and review only their own sessions, on desktop and mobile. Administrators see all sessions and the owner's email when available.
+- The catalog stores ownership, label, recording and analysis status, Side/Rear availability, and times. Videos, CSVs, and analysis outputs stay in `sessions/<session_id>/`. The catalog is updated at start, stop, and analysis-status changes. On every service start, and whenever the session list is requested, the service backfills session directories that have no catalog row. If the database is briefly unavailable during a recording, the recording continues and its owner is recovered from `metadata.json` later.
+- Legacy directories with no owner, or with an owner ID that is not an account, are cataloged as unassigned. They appear as **Unassigned** for administrators and are hidden from residents. An administrator can assign one once with `PUT /admin/sessions/{session_id}/owner` and JSON `{"owner_user_id": "<user ID>"}`. Find user IDs with `python -m auth.list_users`. Sessions that already have an owner return `409`.
 - To verify isolation, create two residents, record and save one session as each, and copy Resident B's Session Analysis URL while logged in as B. Log in as A in a separate browser profile. The list contains A's session and the direct URL for B's session returns `404` from the API. An administrator can open both.
 
 ## Important files
@@ -61,8 +63,8 @@ Deploy the web app and API over HTTPS on the same site. Browser login sets a hos
 | `openpose_runner.py` | Starts CPU/WSL inference, tracks per-view stages, and supports posture-only retries. |
 | `posture_analysis_runner.py` | Runs posture analysis from existing OpenPose JSON and checks expected outputs. |
 | `analysis_status_store.py` | Reads and synchronizes atomic per-session status-file updates. |
-| `session_access.py`, `session_catalog.py`, `session_analysis_data.py` | Ownership checks, session listing and details, and analysis data served to clients. |
-| `auth/`, `migrations/` | Database-backed identity, invitations, and authentication sessions. |
+| `session_access.py`, `session_catalog.py`, `session_analysis_data.py` | Ownership checks, the database session catalog and its reconciliation, session details, and analysis data served to clients. |
+| `auth/`, `migrations/` | Database-backed identity, invitations, authentication sessions, and the session catalog model. |
 | `analysis/` | BODY_25 JSON loading, posture metrics, and CSV/summary/plot generation. |
 | `sessions/` | Runtime session data; ignored by Git. |
 | `requirements.txt` | FastAPI, Uvicorn, OpenCV, and backend dependencies. |
@@ -178,7 +180,8 @@ Recording stops → per-view OpenPose BODY_25 JSON → posture metrics and categ
 - `POST /admin/invitations` creates a single-use resident invitation. The browser posts the token in JSON to `/auth/invitations/preview` and `/auth/invitations/accept`. Invitation links put the token in the URL fragment so it stays out of normal HTTP request URLs.
 - `GET /cameras` reads the cached camera inventory; `POST /cameras/rescan` refreshes it. `GET`/`PUT /camera-config` reads or saves assignments.
 - `POST /sessions/start` and `/sessions/stop` record a session; stop starts analysis in the background.
-- `GET /sessions` and `/sessions/{session_id}` provide saved session history and details.
+- `GET /sessions` and `/sessions/{session_id}` provide saved session history and details. Residents receive only their own sessions; administrators receive all, with `owner_email`. Any other resident's or an unassigned session ID returns `404`.
+- `PUT /admin/sessions/{session_id}/owner` assigns an unassigned legacy session (administrators only).
 - `GET /sessions/{session_id}/analysis/frame` takes `view=side` or `rear` and exactly one of `frame` or `time_seconds`. The first selects an exact index; the second uses that view’s frame timestamps on the session clock. Older sessions may supply times in the posture CSV. Missing timing produces an unavailable-sync response. Authorized desktop requests receive JPEGs.
 - `GET /sessions/{session_id}/analysis-status` reports progress.
 - `POST /sessions/{session_id}/analyze` starts the full OpenPose pipeline. `POST /sessions/{session_id}/analysis/{view}/retry` reruns posture analysis from existing JSON without rerunning OpenPose.

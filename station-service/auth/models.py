@@ -53,3 +53,34 @@ class AuthSession(Base):
     kind: Mapped[str] = mapped_column(String(16))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StationSession(Base):
+    """Canonical catalog row for one recorded session; media stays in the session directory."""
+
+    __tablename__ = "station_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "recording_status IN ('recording', 'completed', 'completed_with_errors', 'interrupted', 'unknown')",
+            name="ck_station_sessions_recording_status",
+        ),
+        CheckConstraint(
+            "analysis_status IN ('pending', 'processing', 'complete', 'failed', 'unknown')",
+            name="ck_station_sessions_analysis_status",
+        ),
+    )
+
+    # The session directory name, used unchanged in every /sessions/{session_id} URL.
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    # NULL means a legacy session with no verified owner: visible to administrators only.
+    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
+    session_label: Mapped[str | None] = mapped_column(String(500))
+    station_id: Mapped[str | None] = mapped_column(String(255))
+    recording_status: Mapped[str] = mapped_column(String(32), default="unknown")
+    analysis_status: Mapped[str] = mapped_column(String(16), default="unknown")
+    side_available: Mapped[bool] = mapped_column(Boolean, default=False)
+    rear_available: Mapped[bool] = mapped_column(Boolean, default=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
