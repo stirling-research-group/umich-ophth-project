@@ -160,6 +160,29 @@ test('gives a friendly error for rejected credentials', async () => {
   expect(screen.queryByText(/technical error/)).toBeNull();
 });
 
+test('tells connection, certificate and gateway failures apart from rejected credentials', async () => {
+  const cases: [() => void, string][] = [
+    [() => request.mockRejectedValueOnce(new TypeError('Network request failed')),
+      'Can’t reach the station. Check that this phone is on the station’s network and the station is running.'],
+    [() => request.mockRejectedValueOnce(new Error('The certificate for this server is invalid.')),
+      'Couldn’t make a secure connection to the station. Check that this phone trusts the station’s certificate.'],
+    [() => request.mockResolvedValueOnce(response(502)),
+      'The station is reachable but its service isn’t responding. Check that the station is running.'],
+  ];
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockApi();
+  await render(<App />);
+  for (const [fail, message] of cases) {
+    fail();
+    await enterCredentials();
+    await screen.findByText(message);
+    expect(screen.queryByText('That email or password is incorrect. Try again.')).toBeNull();
+  }
+  expect(storage.size).toBe(0);
+  for (const [line] of warn.mock.calls) expect(String(line)).not.toMatch(/password|Bearer/i);
+  warn.mockRestore();
+});
+
 test('shows admin owner information and all four API summaries with interactive details', async () => {
   mockApi({ role: 'admin' });
   seedSession();
@@ -196,7 +219,7 @@ test('keeps saved credentials when the API is down during restore and allows ret
   request.mockRejectedValueOnce(new TypeError('Fetch failed'));
   seedSession();
   await render(<App />);
-  await screen.findByText('Can’t reach the station API. Check your connection and try again.');
+  await screen.findByText('Can’t reach the station. Check that this phone is on the station’s network and the station is running.');
   expect(storage.size).toBe(1);
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByText('Slit-lamp practice');

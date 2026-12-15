@@ -30,13 +30,14 @@ Expo's `--lan` starts Metro, which delivers the app to the phone. The station AP
 
 On a physical phone, `127.0.0.1` refers to the phone itself. For LAN development, use a reachable workstation address or DNS name covered by the trusted HTTPS certificate.
 
-Run `ipconfig` on the lab PC and read the IPv4 address of the Wi-Fi or Ethernet adapter connected to the phone's network. The GoPro UsbNcm adapters are separate camera links. From the activated station-service environment, the following command listens on all IPv4 interfaces for a connectivity check or as the upstream for a local HTTPS proxy.
+The phone never talks to the backend directly. `start-station.cmd` starts a small development-only HTTPS gateway, `station-service/mobile_gateway.py`, alongside the desktop servers:
 
-```powershell
-python -m uvicorn app:app --host 0.0.0.0 --port 8000
+```text
+Desktop browser  ->  http://127.0.0.1:5173 (Vite)  ->  FastAPI http://127.0.0.1:8000
+Physical phone   ->  https://<LAN-IP>:8443 (gateway, 0.0.0.0)  ->  FastAPI http://127.0.0.1:8000
 ```
 
-For a connectivity check, open `http://<lab-PC-LAN-IPv4>:8000/health` on the phone. For sign-in, set `EXPO_PUBLIC_API_BASE_URL` to the trusted **HTTPS** endpoint described below. The existing `AUTH_ALLOW_INSECURE_LOCAL_HTTP=1` exception applies only to loopback development. Put only the public API URL in the Expo environment file.
+The gateway terminates TLS and forwards only the routes the app uses (`/health`, `/auth/token`, `/auth/me`, `/auth/logout`, `GET /sessions…`) to the one backend, marked `X-Forwarded-Proto: https`. It logs method, path and status only. Do not run a second `uvicorn app:app` on 8443: each backend process starts its own camera manager. The launcher prints the mobile URL it detected from the adapter that holds the default route (Wi-Fi or Ethernet, never a GoPro `UsbNcm` link). Set `MOBILE_GATEWAY_HOST` to override it.
 
 ### Shared account contract
 
@@ -56,35 +57,45 @@ Administrator accounts receive `"role":"admin"`.
 
 ### Phone sign-in over HTTPS
 
-The station accepts `POST /auth/token` and Bearer requests only over HTTPS. The one exception is loopback (`AUTH_ALLOW_INSECURE_LOCAL_HTTP=1` with the API and client both on the workstation). The app also accepts only an `https://` API address. A phone on the lab network therefore needs a TLS certificate it trusts for the workstation's address. Plain `http://<lab-PC-IP>:8000` is for the `/health` check only.
+The station accepts `POST /auth/token` and Bearer requests only over HTTPS, and the app accepts only an `https://` API address. The phone must therefore trust the gateway's certificate. Commands below run from `station-service/` in PowerShell.
 
-1. **Find the lab PC address.** In PowerShell on the lab PC, run `ipconfig`. Use the **IPv4 Address** of the Wi-Fi or Ethernet adapter on the same network as the phone (for example `10.0.0.153`). Ignore the GoPro `UsbNcm`/RNDIS adapters, which are point-to-point camera links. The address can change after a reboot or network change, so check it at the start of each session.
-2. **Create a certificate for that address.** Any certificate whose issuing CA the phone trusts works. With [mkcert](https://github.com/FiloSottile/mkcert), from `station-service/`:
-
-   ```powershell
-   mkcert -install
-   mkcert -cert-file station-lan.pem -key-file station-lan-key.pem 10.0.0.153 localhost 127.0.0.1
-   ```
-
-   Keep the key out of Git. `*.pem` must not be committed.
-3. **Trust the CA on the phone.** Run `mkcert -CAROOT` to find `rootCA.pem`. Send that file (the CA certificate, never a key) to the phone.
-   - **iPhone:** install it under Settings › General › VPN & Device Management. Then enable it under Settings › General › About › Certificate Trust Settings.
-   - **Android:** Expo Go does not trust user-installed CAs. Use a native development build that trusts the CA, or a certificate from a publicly trusted CA for a DNS name that resolves to the lab PC.
-4. **Run the API with TLS** from `station-service/` with the virtual environment active:
+1. **Install mkcert once:** `winget install FiloSottile.mkcert`, then open a new terminal.
+2. **Create the certificate** for the PC's current LAN address:
 
    ```powershell
-   python -m uvicorn app:app --host 0.0.0.0 --port 8443 --ssl-certfile station-lan.pem --ssl-keyfile station-lan-key.pem
+   .venv\Scripts\python.exe mobile_gateway.py --make-cert
    ```
 
-   Allow inbound TCP 8443 (API) and 8081 (Metro) in Windows Defender Firewall for the **Private** network profile only.
-5. **Check from the phone.** Open `https://10.0.0.153:8443/health` in the phone's browser. It must show `{"status":"ok"}` without a certificate warning.
-6. **Point the app at it.** In `resident-mobile/.env.local`, set the API address without `/health`. Restart Metro after any change:
+   This writes `station-lan.pem` and `station-lan-key.pem`, covering the LAN IPv4 address, `localhost` and `127.0.0.1`. `*.pem` is Git-ignored, so never commit or share the key. **If the PC's IP address changes** (new network, new DHCP lease), the gateway prints a warning at start. Run `--make-cert` again, update `.env.local`, and restart Metro. The phone keeps trusting the same CA, so you don't have to reinstall it.
+3. **Trust the CA on the phone.** The command prints the path to `rootCA.pem` (`mkcert -CAROOT` shows the folder, usually `%LOCALAPPDATA%\mkcert`). Send **only `rootCA.pem`** to the phone (AirDrop, or email it to yourself). Never send `rootCA-key.pem`.
+   - **iPhone:** open the file and tap Allow to download the profile. In Settings › General › VPN & Device Management, install the "mkcert …" profile. Then turn it on under Settings › General › About › Certificate Trust Settings (full trust for root certificates). Expo Go uses the system trust store, so nothing else is needed.
+   - **Android:** a user-installed CA is not trusted by Expo Go or by release apps. Use a development build whose network security config trusts user CAs, or a publicly trusted certificate for a DNS name that resolves to the lab PC.
+4. **Allow port 8443 through Windows Defender Firewall** (an administrator PowerShell). This is one inbound rule for TCP 8443 from the local subnet only. If the Wi-Fi network is trusted, mark it **Private** and scope the rule to Private:
+
+   ```powershell
+   Set-NetConnectionProfile -InterfaceAlias Wi-Fi -NetworkCategory Private
+   New-NetFirewallRule -DisplayName "Station mobile HTTPS gateway (dev)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -RemoteAddress LocalSubnet -Profile Private
+   ```
+
+   Metro (TCP 8081) needs the same kind of access for Expo Go. Do not change the rules for the GoPro USB adapters.
+5. **Start the station** with `start-station.cmd` from the repository root. The window named *Mobile HTTPS gateway - 8443* should print `Uvicorn running on https://0.0.0.0:8443`.
+6. **Check from the workstation.** Use the URL in `.env.local`, verifying the certificate against the mkcert CA. You'll be prompted for credentials, and the test token is revoked afterwards:
+
+   ```powershell
+   .venv\Scripts\python.exe mobile_gateway.py --check
+   ```
+
+   `GET /auth/me` without a token must return `401` (reachable), and the login must return `200`.
+7. **Check from the phone.** Open `https://<LAN-IP>:8443/health` in Safari. It must show `{"status":"ok"}` without a certificate warning.
+8. **Point the app at it.** In `resident-mobile/.env.local`, set exactly the URL the launcher printed, without `/health`. Expo embeds `EXPO_PUBLIC_*` values when it bundles, so restart Metro with `--clear` after any change:
 
    ```dotenv
-   EXPO_PUBLIC_API_BASE_URL=https://10.0.0.153:8443
+   EXPO_PUBLIC_API_BASE_URL=https://<LAN-IP>:8443
    ```
 
-7. **Start Expo** from `resident-mobile/`: `npm.cmd start -- --lan --clear`. Install Expo Go for SDK 58, then scan the QR code (Camera app on iPhone, Expo Go on Android). If Expo Go on iPhone asks for account pairing, run `npx.cmd expo login` and sign in to Expo Go with the same account. [Expo Go downloads](https://expo.dev/go) · [Expo device setup](https://docs.expo.dev/get-started/start-developing/)
+The login screen distinguishes failure causes. A wrong password shows "That email or password is incorrect." A refused or timed-out connection says the station can't be reached. A certificate the phone doesn't trust says the secure connection failed. A running gateway whose backend is down says the service isn't responding. In development builds, failures are logged to the Metro console as method, URL without its query, status and error class, never headers, bodies or tokens.
+
+9. **Start Expo** from `resident-mobile/`: `npm.cmd start -- --lan --clear`. Install Expo Go for SDK 58, then scan the QR code (Camera app on iPhone, Expo Go on Android). If Expo Go on iPhone asks for account pairing, run `npx.cmd expo login` and sign in to Expo Go with the same account. [Expo Go downloads](https://expo.dev/go) · [Expo device setup](https://docs.expo.dev/get-started/start-developing/)
 
 #### Physical-phone test procedure
 

@@ -10,6 +10,7 @@ import { colors, common } from '../theme';
 function loginMessage(error: unknown) {
   if (error instanceof ApiError && error.status === 401) return 'That email or password is incorrect. Try again.';
   if (error instanceof ApiError && error.status === 429) return 'Too many attempts. Wait a moment and try again.';
+  if (error instanceof ApiError && error.status === 400) return 'The station requires a secure (HTTPS) connection for sign-in.';
   return requestMessage(error, 'Couldn’t log in. Try again.');
 }
 

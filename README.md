@@ -56,9 +56,9 @@ npm.cmd ci
 npm.cmd run dev -- --host 127.0.0.1
 ```
 
-Open [the desktop station](http://127.0.0.1:5173). On subsequent runs, [start-station.cmd](start-station.cmd) starts both servers in separate windows. The launcher defaults to WSL and honors an existing `OPENPOSE_BACKEND` selection. Press Ctrl+C in each console to stop.
+Open [the desktop station](http://127.0.0.1:5173). On subsequent runs, [start-station.cmd](start-station.cmd) starts both servers in separate windows. Once a certificate exists, it also starts the mobile HTTPS gateway on port 8443 and prints the mobile API URL. The launcher defaults to WSL and honors an existing `OPENPOSE_BACKEND` selection. Press Ctrl+C in each console to stop.
 
-**Mobile review.** Configure a trusted HTTPS station API reachable from the device. The desktop launcher binds to loopback. Follow the [physical-device networking guide](resident-mobile/README.md).
+**Mobile review.** The phone reaches the station through the launcher's HTTPS gateway (`https://<LAN-IP>:8443`). The desktop servers stay on loopback. One-time setup: create the certificate, trust it on the phone, and add a firewall rule. Follow the [physical-device networking guide](resident-mobile/README.md).
 
 ```powershell
 cd resident-mobile

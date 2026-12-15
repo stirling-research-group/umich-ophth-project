@@ -4,7 +4,22 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { httpsApiUrl } from '../config';
 import type { AnalysisState, Identity, MetricKey, SessionDetail, SessionListItem, TimeSeries, TokenResponse, View } from './types';
 
-type RequestErrorKind = 'configuration' | 'network' | 'timeout' | 'response' | 'http' | 'aborted';
+type RequestErrorKind = 'configuration' | 'network' | 'tls' | 'timeout' | 'response' | 'http' | 'aborted';
+
+// iOS (NSURLErrorDomain) and Android (OkHttp/javax.net.ssl) describe certificate failures in the error text.
+const TLS_FAILURE = /certificate|ssl|tls|trust anchor|certpath|handshake/i;
+
+function connectionKind(error: unknown): RequestErrorKind {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return TLS_FAILURE.test(text) ? 'tls' : 'network';
+}
+
+function logFailure(method: string, url: string, error: ApiError, cause?: unknown) {
+  if (!__DEV__ || error.kind === 'aborted') return;
+  // URL without its query, status and error class only: never headers, bodies, passwords or tokens.
+  const detail = cause instanceof Error ? ` (${cause.name}: ${cause.message})` : '';
+  console.warn(`[api] ${method} ${url.split('?')[0]} failed: ${error.kind}${error.status ? ` ${error.status}` : ''}${detail}`);
+}
 
 export class ApiError extends Error {
   constructor(readonly kind: RequestErrorKind, readonly status?: number) {
@@ -16,8 +31,12 @@ export class ApiError extends Error {
 export function requestMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) {
     if (error.kind === 'configuration') return 'Set a valid HTTPS API address to connect.';
-    if (error.kind === 'network') return 'Can’t reach the station API. Check your connection and try again.';
+    if (error.kind === 'network') return 'Can’t reach the station. Check that this phone is on the station’s network and the station is running.';
+    if (error.kind === 'tls') return 'Couldn’t make a secure connection to the station. Check that this phone trusts the station’s certificate.';
     if (error.kind === 'timeout') return 'The station took too long to respond. Try again.';
+    if (error.kind === 'http' && error.status !== undefined && [502, 503, 504].includes(error.status)) {
+      return 'The station is reachable but its service isn’t responding. Check that the station is running.';
+    }
   }
   return fallback;
 }
@@ -73,10 +92,12 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, timeoutMs =
         throw new ApiError('response');
       }
     } catch (error) {
-      if (signal?.aborted) throw new ApiError('aborted');
-      if (timedOut) throw new ApiError('timeout');
-      if (error instanceof ApiError) throw error;
-      throw new ApiError('network');
+      const failure = signal?.aborted ? new ApiError('aborted')
+        : timedOut ? new ApiError('timeout')
+        : error instanceof ApiError ? error
+        : new ApiError(connectionKind(error));
+      logFailure(method ?? 'GET', address + path, failure, error instanceof ApiError ? undefined : error);
+      throw failure;
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
