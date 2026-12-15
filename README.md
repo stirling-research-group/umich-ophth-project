@@ -1,6 +1,6 @@
 # Ophthalmology resident ergonomics training station
 
-On a configured Windows workstation, run `.\start-station.cmd` from the repository root to launch the station backend and React frontend, then open [the station interface](http://127.0.0.1:5173).
+On a configured Windows workstation, run `.\start-station.cmd` from the repository root. It launches the station backend, the React frontend and, once its certificate is set up, the mobile HTTPS gateway. Then open [the station interface](http://127.0.0.1:5173).
 
 ## Project overview
 
@@ -15,6 +15,7 @@ A resident records a practice session from Side and Rear cameras. OpenPose BODY_
 | [OpenPose runtime](openpose-pipeline/README.md) | PowerShell wrappers run native Windows CPU or WSL2/NVIDIA inference. Install binaries and BODY_25 weights separately. |
 | Session storage | `station-service/sessions/<session_id>/` holds ownership metadata, videos, timestamps, landmarks, metrics and job logs. Local account data defaults to `station-service/auth.sqlite3`. |
 | [Mobile](resident-mobile/README.md) | Expo/React Native client calls the same authorized history and analysis APIs over HTTPS. |
+| [Mobile HTTPS gateway](station-service/README.md#mobile-https-gateway) | Development-only TLS proxy on `<LAN-IP>:8443` that forwards the mobile app's routes to the loopback backend, so phones use the same accounts and sessions as the desktop. |
 
 The three `anipose-pipeline-v*` directories, root Python requirements and baseline-model helper belong to earlier experiments. Install the station’s own requirements for the current system.
 
@@ -65,12 +66,12 @@ cd resident-mobile
 npm.cmd ci
 if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 notepad .env.local
-# Set EXPO_PUBLIC_API_BASE_URL to your reachable HTTPS API, save, then start Metro.
-npm.cmd start -- --lan
+# Set EXPO_PUBLIC_API_BASE_URL to the Mobile API URL the launcher prints, save, then start Metro.
+npm.cmd start -- --lan --clear
 ```
 
 ## Current status and remaining work
 
-The station supports persistent camera assignments, live calibration guides, neutral preparation, recording, automatic processing, four posture measures, Reference Zone exposure, detailed categories and synchronized two-view inspection. Invite-only accounts and server-side ownership checks cover desktop and mobile review. Mobile supports sign-in, session history, charts and selected-point details but need to make sign-ins consistent across different devices (right now if I make an account on my desktop, my phone or another desktop won't recognize that login).
+The station supports persistent camera assignments, live calibration guides, neutral preparation, recording, automatic processing, four posture measures, Reference Zone exposure, detailed categories and synchronized two-view inspection. Invite-only accounts and server-side ownership checks cover desktop and mobile review. Mobile supports sign-in, session history, charts and selected-point details. A phone signs in to the same station through the mobile HTTPS gateway, so a desktop account works on the phone. Each workstation still keeps its own local account database, so an account made on one desktop is not recognized by another desktop.
 
-Multi-station use still needs a centralized identity database, session catalog and analysis API (referring to that last sentence in previous paragraph). Raw video currently stays on the recording station. The overlay with a "shadow outline" of the person to line up posture also needs to be implemented (right now we just have gridlines set up).
+Multi-station use still needs a centralized identity database, session catalog and analysis API. Raw video currently stays on the recording station. The overlay with a "shadow outline" of the person to line up posture also needs to be implemented (right now we just have gridlines set up).

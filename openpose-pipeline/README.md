@@ -186,7 +186,7 @@ $env:OPENPOSE_BACKEND = "cpu"
 $env:OPENPOSE_BACKEND = "wsl"
 ```
 
-The selection applies to the workstation, not the resident. See [the station-service guide](../station-service/README.md) for backend startup and session output paths.
+A backend started directly defaults to `cpu`. `start-station.cmd` defaults to `wsl` unless `OPENPOSE_BACKEND` is already set. The selection applies to the workstation, not the resident. The station checks the selected runtime's wrapper, executable and BODY_25 model before analysis. `GET /openpose/status` reports `ready`, `not_configured` (with the missing file), or `unavailable` when WSL cannot be started. The WSL check uses the default distribution. See [the station-service guide](../station-service/README.md) for backend startup and session output paths.
 
 ## Troubleshooting
 

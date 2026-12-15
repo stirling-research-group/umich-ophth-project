@@ -24,7 +24,7 @@ The resident-facing React/Vite app provides these pages:
 
 ## Run and build
 
-Set up the database and first administrator using the [station service instructions](../station-service/README.md). Start FastAPI separately, then run:
+Set up the database and first administrator using the [station service instructions](../station-service/README.md). After that, [start-station.cmd](../start-station.cmd) starts FastAPI and this interface together. To run the interface on its own, start FastAPI separately, then run:
 
 ```powershell
 npm.cmd ci
